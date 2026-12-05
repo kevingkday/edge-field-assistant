@@ -50,6 +50,7 @@ interface FieldCaptureUIProps {
   capability: DeviceCapability;
   downloadProgress: ModelDownloadProgress | null;
   downloadingModel: boolean;
+  downloadStatusNote?: string | null;
   analyzingStep: boolean;
   lastResult: StepEvaluationResult | null;
   handsFreeVoice: boolean;
@@ -75,6 +76,7 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
   capability,
   downloadProgress,
   downloadingModel,
+  downloadStatusNote,
   analyzingStep,
   lastResult,
   handsFreeVoice,
@@ -288,6 +290,12 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
             </button>
           )}
         </div>
+
+        {downloadStatusNote && (
+          <div style={{ width: '100%', fontSize: 12, color: '#7dd3fc', paddingTop: 4 }}>
+            {downloadStatusNote}
+          </div>
+        )}
       </div>
 
       {/* Main Mobile-First Capture & Checklist Grid */}

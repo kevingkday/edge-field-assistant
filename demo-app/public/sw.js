@@ -1,4 +1,5 @@
-const CACHE_NAME = 'edge-field-assistant-v4';
+const CACHE_NAME = 'edge-field-assistant-v5';
+const BG_FETCH_PREFIX = 'twinrover-model::';
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -94,5 +95,93 @@ self.addEventListener('fetch', (event) => {
         })
         .catch(() => new Response('', { status: 504, statusText: 'Gateway Timeout' }));
     })
+  );
+});
+
+async function notifyAllClients(message) {
+  const allClients = await self.clients.matchAll({ includeUncontrolled: true, type: 'window' });
+  for (const client of allClients) {
+    client.postMessage(message);
+  }
+}
+
+self.addEventListener('backgroundfetchsuccess', (event) => {
+  const regId = event.registration.id || '';
+  if (!regId.startsWith(BG_FETCH_PREFIX)) return;
+  const filename = regId.slice(BG_FETCH_PREFIX.length);
+
+  event.waitUntil(
+    (async () => {
+      try {
+        const records = await event.registration.matchAll();
+        if (!records || records.length === 0) {
+          throw new Error('Background Fetch returned no records.');
+        }
+        const response = await records[0].responseReady;
+        if (!response.ok || !response.body) {
+          throw new Error(`Background Fetch HTTP ${response.status}`);
+        }
+
+        const root = await navigator.storage.getDirectory();
+        const tempName = `${filename}.bgwrite`;
+        const tempHandle = await root.getFileHandle(tempName, { create: true });
+        const tempWritable = await tempHandle.createWritable();
+        await response.body.pipeTo(tempWritable);
+
+        const finalHandle = await root.getFileHandle(filename, { create: true });
+        const finalWritable = await finalHandle.createWritable();
+        const tempFile = await tempHandle.getFile();
+        await tempFile.stream().pipeTo(finalWritable);
+
+        await root.removeEntry(tempName).catch(() => {});
+        await root.removeEntry(`${filename}.downloading`).catch(() => {});
+
+        await event.updateUI({ title: 'TwinRover AI Model Ready (100% Offline)' });
+        await notifyAllClients({ type: 'MODEL_BG_FETCH_COMPLETE', filename });
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        await event.updateUI({ title: 'TwinRover AI save failed — tap to retry' });
+        await notifyAllClients({ type: 'MODEL_BG_FETCH_FAILED', filename, reason });
+      }
+    })()
+  );
+});
+
+self.addEventListener('backgroundfetchfail', (event) => {
+  const regId = event.registration.id || '';
+  if (!regId.startsWith(BG_FETCH_PREFIX)) return;
+  const filename = regId.slice(BG_FETCH_PREFIX.length);
+  const reason = event.registration.failureReason || 'network_error';
+
+  event.waitUntil(
+    (async () => {
+      await event.updateUI({ title: 'TwinRover AI download interrupted — tap to resume' });
+      await notifyAllClients({ type: 'MODEL_BG_FETCH_FAILED', filename, reason });
+    })()
+  );
+});
+
+self.addEventListener('backgroundfetchabort', (event) => {
+  const regId = event.registration.id || '';
+  if (!regId.startsWith(BG_FETCH_PREFIX)) return;
+  const filename = regId.slice(BG_FETCH_PREFIX.length);
+
+  event.waitUntil(notifyAllClients({ type: 'MODEL_BG_FETCH_FAILED', filename, reason: 'aborted' }));
+});
+
+self.addEventListener('backgroundfetchclick', (event) => {
+  event.waitUntil(
+    (async () => {
+      const allClients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of allClients) {
+        if ('focus' in client) {
+          await client.focus();
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        await self.clients.openWindow('/app');
+      }
+    })()
   );
 });

@@ -27,6 +27,10 @@ import { SovereigntyBanner, type RuntimeModeLabel } from './components/Sovereign
 import { TelemetryDrawer } from './components/TelemetryDrawer';
 import { flushFeedbackQueue, type FeedbackDiagnostics } from './utils/feedbackQueue';
 import {
+  attachExistingBackgroundDownload,
+  startBackgroundModelDownload,
+} from './utils/backgroundModelDownload';
+import {
   loadAdminToken,
   loadAndSyncSchemas,
   persistSchema,
@@ -140,6 +144,7 @@ export default function App({ onNavigateHome }: AppProps = {}) {
   });
   const [downloadProgress, setDownloadProgress] = useState<ModelDownloadProgress | null>(null);
   const [downloadingModel, setDownloadingModel] = useState(false);
+  const [downloadStatusNote, setDownloadStatusNote] = useState<string | null>(null);
   const [analyzingStep, setAnalyzingStep] = useState(false);
   const [lastResult, setLastResult] = useState<StepEvaluationResult | null>(null);
   const [handsFreeVoice, setHandsFreeVoice] = useState(true);
@@ -158,6 +163,8 @@ export default function App({ onNavigateHome }: AppProps = {}) {
   const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   const routerRef = useRef<FieldAssistantRouter | null>(null);
+  const bgCleanupRef = useRef<(() => void) | null>(null);
+  const autoResumePendingRef = useRef(false);
 
   if (!routerRef.current) {
     routerRef.current = new FieldAssistantRouter({
@@ -189,10 +196,58 @@ export default function App({ onNavigateHome }: AppProps = {}) {
     });
   }, []);
 
-  // Re-probe capability when active model or forceLocalWebGpu changes
+  // Re-probe capability & re-attach any active Background Fetch when active model changes
   useEffect(() => {
     routerRef.current?.setModelConfig(activeModelConfig);
     detectDeviceCapability(activeModelConfig, { forceLocalWebGpu }).then(setCapability);
+
+    let cancelled = false;
+    attachExistingBackgroundDownload(activeModelConfig.filename, (prog) => {
+      if (!cancelled) setDownloadProgress(prog);
+    }).then(({ active, cleanup }) => {
+      if (cancelled) {
+        cleanup();
+        return;
+      }
+      bgCleanupRef.current?.();
+      bgCleanupRef.current = cleanup;
+      if (active) {
+        setDownloadingModel(true);
+        setDownloadStatusNote('Background download active — safe to switch apps or lock your screen.');
+      }
+    });
+
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as { type?: string; filename?: string; reason?: string } | null;
+      if (!data || data.filename !== activeModelConfig.filename) return;
+      if (data.type === 'MODEL_BG_FETCH_COMPLETE') {
+        bgCleanupRef.current?.();
+        bgCleanupRef.current = null;
+        setDownloadingModel(false);
+        setDownloadStatusNote(null);
+        detectDeviceCapability(activeModelConfig, { forceLocalWebGpu }).then(setCapability);
+      } else if (data.type === 'MODEL_BG_FETCH_FAILED') {
+        bgCleanupRef.current?.();
+        bgCleanupRef.current = null;
+        setDownloadingModel(false);
+        setDownloadStatusNote(
+          'Background download interrupted — tap Download to OPFS to resume.'
+        );
+      }
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.addEventListener('message', onSwMessage);
+    }
+
+    return () => {
+      cancelled = true;
+      bgCleanupRef.current?.();
+      bgCleanupRef.current = null;
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', onSwMessage);
+      }
+    };
   }, [activeModelConfig, forceLocalWebGpu]);
 
   // Listen to online/offline events and flush queued feedback when online
@@ -304,18 +359,76 @@ export default function App({ onNavigateHome }: AppProps = {}) {
   };
 
   const handleDownloadModel = async () => {
+    autoResumePendingRef.current = false;
     setDownloadingModel(true);
     setDownloadProgress({ percent: 0, receivedBytes: 0, totalBytes: 0 });
+    setDownloadStatusNote(null);
+
+    const activeEntry = availableModels.find((m) => m.id === activeModelId);
+    const estimatedBytes = activeEntry?.size_mb ? activeEntry.size_mb * 1024 * 1024 : 0;
+
+    // 1. Prefer OS-level Background Fetch API (Chrome/Edge on Android & Desktop) so downloads continue if the user leaves the page
+    const bg = await startBackgroundModelDownload(
+      activeModelConfig,
+      estimatedBytes,
+      (prog) => setDownloadProgress(prog)
+    );
+    if (bg.started) {
+      bgCleanupRef.current?.();
+      bgCleanupRef.current = bg.cleanup;
+      setDownloadStatusNote(
+        'Background download active — safe to switch apps or lock your screen.'
+      );
+      return;
+    }
+
+    // 2. Fallback for iOS Safari / browsers without Background Fetch: streaming fetch with Range auto-resume on return
+    setDownloadStatusNote(
+      'Streaming to OPFS — if you switch apps, download will auto-resume when you return.'
+    );
     try {
       await downloadModelToOpfs((prog) => setDownloadProgress(prog), undefined, activeModelConfig);
       const cap = await detectDeviceCapability(activeModelConfig, { forceLocalWebGpu });
       setCapability(cap);
+      setDownloadStatusNote(null);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Model download failed');
+      const wasBackgrounded =
+        (typeof document !== 'undefined' && document.hidden) ||
+        (typeof navigator !== 'undefined' && !navigator.onLine);
+      if (wasBackgrounded) {
+        autoResumePendingRef.current = true;
+        setDownloadStatusNote(
+          'Paused in background — will auto-resume from saved progress when you return.'
+        );
+      } else {
+        setDownloadStatusNote(
+          err instanceof Error ? err.message : 'Model download failed. Tap Download to resume.'
+        );
+      }
     } finally {
       setDownloadingModel(false);
     }
   };
+
+  // Auto-resume interrupted foreground downloads when the user returns to the tab or reconnects
+  useEffect(() => {
+    const maybeResume = () => {
+      if (
+        autoResumePendingRef.current &&
+        !downloadingModel &&
+        (typeof document === 'undefined' || document.visibilityState === 'visible') &&
+        (typeof navigator === 'undefined' || navigator.onLine)
+      ) {
+        handleDownloadModel();
+      }
+    };
+    document.addEventListener('visibilitychange', maybeResume);
+    window.addEventListener('online', maybeResume);
+    return () => {
+      document.removeEventListener('visibilitychange', maybeResume);
+      window.removeEventListener('online', maybeResume);
+    };
+  });
 
   const handleImportModelFile = async (file: File) => {
     setDownloadingModel(true);
@@ -595,6 +708,7 @@ export default function App({ onNavigateHome }: AppProps = {}) {
               capability={capability}
               downloadProgress={downloadProgress}
               downloadingModel={downloadingModel}
+              downloadStatusNote={downloadStatusNote}
               analyzingStep={analyzingStep}
               lastResult={lastResult}
               handsFreeVoice={handsFreeVoice}
