@@ -1,9 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Database, FileText, Server, Smartphone, X } from 'lucide-react';
+import type { FieldAppSchema } from '@edge-field-assistant/core';
 
 interface MicroNodeUpgradeModalProps {
   isOpen: boolean;
   onClose: () => void;
+  customSchema?: FieldAppSchema | null;
 }
 
 interface LeadPayload {
@@ -13,6 +15,7 @@ interface LeadPayload {
   teamSize: string;
   source: string;
   createdAt: string;
+  customSchema?: FieldAppSchema;
 }
 
 const PENDING_LEADS_STORAGE_KEY = 'twinfield_pending_leads_v1';
@@ -31,14 +34,22 @@ function saveLeadLocally(lead: LeadPayload): void {
 export const MicroNodeUpgradeModal: React.FC<MicroNodeUpgradeModalProps> = ({
   isOpen,
   onClose,
+  customSchema = null,
 }) => {
   const [name, setName] = useState('');
   const [company, setCompany] = useState('');
   const [email, setEmail] = useState('');
   const [teamSize, setTeamSize] = useState('6-20');
+  const [includeSchema, setIncludeSchema] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [submitState, setSubmitState] = useState<'idle' | 'sent'>('idle');
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (customSchema) {
+      setIncludeSchema(true);
+    }
+  }, [customSchema?.id]);
 
   if (!isOpen) return null;
 
@@ -58,6 +69,7 @@ export const MicroNodeUpgradeModal: React.FC<MicroNodeUpgradeModalProps> = ({
       teamSize,
       source: 'twinrover-sovereign-sandbox',
       createdAt: new Date().toISOString(),
+      ...(customSchema && includeSchema ? { customSchema } : {}),
     };
 
     setSubmitting(true);
@@ -205,6 +217,33 @@ export const MicroNodeUpgradeModal: React.FC<MicroNodeUpgradeModalProps> = ({
                 </select>
               </div>
             </div>
+
+            {customSchema && (
+              <label
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                  padding: '9px 11px',
+                  borderRadius: 10,
+                  border: '1px solid rgba(14, 165, 233, 0.3)',
+                  background: 'rgba(14, 165, 233, 0.08)',
+                  fontSize: 12.5,
+                  cursor: 'pointer',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={includeSchema}
+                  onChange={(e) => setIncludeSchema(e.target.checked)}
+                  style={{ marginTop: 2 }}
+                />
+                <span>
+                  Include my custom checklist (<strong>{customSchema.name}</strong>,{' '}
+                  {customSchema.items.length} steps) so Ocean Falls can prepare a tailored demo.
+                </span>
+              </label>
+            )}
 
             {error && (
               <div style={{ fontSize: 12, color: '#f87171' }}>{error}</div>

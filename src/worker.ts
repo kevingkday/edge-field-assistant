@@ -857,22 +857,73 @@ async function handleLeadRequest(
       created_at: createdAt,
     };
 
-    console.log(JSON.stringify({ type: 'micronode_lead', ...row }));
+    const rawSchema =
+      record.customSchema &&
+      typeof record.customSchema === 'object' &&
+      !Array.isArray(record.customSchema)
+        ? (record.customSchema as Record<string, unknown>)
+        : null;
+    const customSchemaName =
+      rawSchema && typeof rawSchema.name === 'string' ? rawSchema.name.trim().slice(0, 120) : null;
+    const customSchemaItems =
+      rawSchema && Array.isArray(rawSchema.items)
+        ? rawSchema.items
+            .map((it) =>
+              it && typeof it === 'object' && typeof (it as Record<string, unknown>).label === 'string'
+                ? String((it as Record<string, unknown>).label).trim()
+                : ''
+            )
+            .filter(Boolean)
+            .slice(0, 30)
+        : [];
+    const customSchemaJson = rawSchema ? JSON.stringify(rawSchema, null, 2).slice(0, 16000) : null;
+
+    console.log(
+      JSON.stringify({
+        type: 'micronode_lead',
+        ...row,
+        hasCustomSchema: Boolean(customSchemaJson),
+        customSchemaName,
+      })
+    );
+
+    const textLines = [
+      'New TwinRover MicroNode Demo Request',
+      '',
+      `Name: ${row.name}`,
+      `Company: ${row.company}`,
+      `Email: ${row.email}`,
+      `Team Size: ${row.team_size}`,
+      `Source: ${row.source}`,
+      `Submitted: ${row.created_at}`,
+    ];
+    if (customSchemaJson) {
+      textLines.push(
+        '',
+        `Attached Custom Checklist: ${customSchemaName || 'Custom Workflow'} (${customSchemaItems.length} steps)`,
+        ...customSchemaItems.map((label, i) => `  ${i + 1}. ${label}`),
+        '',
+        'Schema JSON:',
+        customSchemaJson
+      );
+    }
+
+    const customSchemaHtml = customSchemaJson
+      ? `
+          <hr style="border:none;border-top:1px solid #e2e8f0;margin:16px 0;" />
+          <h3>Attached Custom Checklist: ${escapeHtml(customSchemaName || 'Custom Workflow')} (${customSchemaItems.length} steps)</h3>
+          <ol>${customSchemaItems.map((label) => `<li>${escapeHtml(label)}</li>`).join('')}</ol>
+          <pre style="background:#0f172a;color:#e2e8f0;padding:12px;border-radius:8px;overflow:auto;font-size:12px;">${escapeHtml(customSchemaJson)}</pre>
+        `
+      : '';
 
     const notifyWork = Promise.allSettled([
       sendNotificationEmail(env, {
-        subject: `[TwinRover Demo Request] ${row.company} (${row.team_size} staff)`,
+        subject: customSchemaName
+          ? `[TwinRover Demo Request] ${row.company} (${row.team_size} staff) — ${customSchemaName}`
+          : `[TwinRover Demo Request] ${row.company} (${row.team_size} staff)`,
         replyTo: row.email,
-        text: [
-          'New TwinRover MicroNode Demo Request',
-          '',
-          `Name: ${row.name}`,
-          `Company: ${row.company}`,
-          `Email: ${row.email}`,
-          `Team Size: ${row.team_size}`,
-          `Source: ${row.source}`,
-          `Submitted: ${row.created_at}`,
-        ].join('\n'),
+        text: textLines.join('\n'),
         html: `
           <h2>New TwinRover MicroNode Demo Request</h2>
           <p><strong>Name:</strong> ${escapeHtml(row.name)}</p>
@@ -881,6 +932,7 @@ async function handleLeadRequest(
           <p><strong>Team Size:</strong> ${escapeHtml(row.team_size)}</p>
           <p><strong>Source:</strong> ${escapeHtml(row.source)}</p>
           <p style="color:#64748b;font-size:12px;">Submitted: ${escapeHtml(row.created_at)}</p>
+          ${customSchemaHtml}
         `,
       }),
       fetch('https://oceanfalls.com/api/lead', {
@@ -893,6 +945,7 @@ async function handleLeadRequest(
           teamSize: row.team_size,
           source: row.source,
           createdAt: row.created_at,
+          ...(rawSchema ? { customSchema: rawSchema } : {}),
         }),
       }),
     ]);

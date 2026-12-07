@@ -1,5 +1,8 @@
 import React from 'react';
-import { Building2, CreditCard, Mic } from 'lucide-react';
+import { Building2, CreditCard, Download, Mic, Plus, Sparkles } from 'lucide-react';
+import type { FieldAppSchema } from '@edge-field-assistant/core';
+import { BUILT_IN_SCHEMA_IDS } from '../utils/schemaSync';
+import { downloadSchemaJsonFile } from './QuickChecklistWizard';
 
 export interface StarterMode {
   key: 'inspection' | 'ocr' | 'voice';
@@ -32,16 +35,20 @@ export const STARTER_MODES: StarterMode[] = [
 ];
 
 interface ModeSwitcherProps {
-  activeSchemaId: string;
+  activeSchema: FieldAppSchema;
   onSelectSchema: (schemaId: string) => void;
+  onOpenQuickWizard: () => void;
 }
 
 export const ModeSwitcher: React.FC<ModeSwitcherProps> = ({
-  activeSchemaId,
+  activeSchema,
   onSelectSchema,
+  onOpenQuickWizard,
 }) => {
+  const activeSchemaId = activeSchema.id;
   const isInspectionActive =
     activeSchemaId === 'twincover-cope' || activeSchemaId === 'oceanfalls-facility';
+  const isCustomActive = !BUILT_IN_SCHEMA_IDS.has(activeSchemaId);
 
   return (
     <div className="mode-switcher" role="tablist" aria-label="Starter workflow modes">
@@ -101,6 +108,53 @@ export const ModeSwitcher: React.FC<ModeSwitcherProps> = ({
           </div>
         );
       })}
+
+      <div
+        role="tab"
+        tabIndex={0}
+        aria-selected={isCustomActive}
+        className={`mode-tab mode-tab-custom ${isCustomActive ? 'is-active' : ''}`}
+        onClick={onOpenQuickWizard}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpenQuickWizard();
+          }
+        }}
+      >
+        <div className="mode-tab-header">
+          <span className="mode-tab-icon">
+            {isCustomActive ? <Sparkles size={16} /> : <Plus size={16} />}
+          </span>
+          <span className="mode-tab-title">
+            {isCustomActive ? activeSchema.name : 'Create Your Own Checklist'}
+          </span>
+        </div>
+        <div className="mode-tab-sub">
+          {isCustomActive
+            ? `Custom (${activeSchema.items.length} steps) • Tap to create another`
+            : 'Type your job steps in plain English — no JSON needed'}
+        </div>
+        {isCustomActive && (
+          <div className="mode-sub-pills" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              className="mode-sub-pill is-selected"
+              onClick={() => downloadSchemaJsonFile(activeSchema)}
+            >
+              <Download size={11} style={{ marginRight: 4, verticalAlign: '-1px' }} />
+              Download JSON
+            </button>
+            <button
+              type="button"
+              className="mode-sub-pill"
+              onClick={onOpenQuickWizard}
+            >
+              + New
+            </button>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

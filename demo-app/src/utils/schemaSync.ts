@@ -151,6 +151,15 @@ export async function loadAndSyncSchemas(): Promise<{
   return { schemas: merged, syncStatus };
 }
 
+export function persistLocalSchemaOnly(
+  schema: FieldAppSchema,
+  allSchemas: FieldAppSchema[]
+): FieldAppSchema[] {
+  const next = [...allSchemas.filter((s) => s.id !== schema.id), schema];
+  writeCachedSchemas(next);
+  return next;
+}
+
 export async function persistSchema(
   schema: FieldAppSchema,
   allSchemas: FieldAppSchema[],

@@ -22,14 +22,17 @@ import { FeedbackDrawer } from './components/FeedbackDrawer';
 import { FieldCaptureUI } from './components/FieldCaptureUI';
 import { MicroNodeUpgradeModal } from './components/MicroNodeUpgradeModal';
 import { ModeSwitcher } from './components/ModeSwitcher';
+import { QuickChecklistWizard } from './components/QuickChecklistWizard';
 import { SchemaBuilder } from './components/SchemaBuilder';
 import { SovereigntyBanner, type RuntimeModeLabel } from './components/SovereigntyBanner';
 import { TelemetryDrawer } from './components/TelemetryDrawer';
 import { flushFeedbackQueue, type FeedbackDiagnostics } from './utils/feedbackQueue';
 import { attachExistingBackgroundDownload } from './utils/backgroundModelDownload';
 import {
+  BUILT_IN_SCHEMA_IDS,
   loadAdminToken,
   loadAndSyncSchemas,
+  persistLocalSchemaOnly,
   persistSchema,
   removeCustomSchema,
   saveAdminToken,
@@ -156,6 +159,7 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [schemaModalOpen, setSchemaModalOpen] = useState(false);
+  const [quickWizardOpen, setQuickWizardOpen] = useState(false);
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -274,6 +278,17 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
     if (!next) return;
     setActiveSchemaId(next.id);
     setChecklist(createChecklistFromSchema(next));
+    setExtractedData({});
+    setFlags([]);
+    setPhotos([]);
+    setLastResult(null);
+  };
+
+  const handleCreateQuickLocalSchema = (newSchema: FieldAppSchema) => {
+    const nextSchemas = persistLocalSchemaOnly(newSchema, schemas);
+    setSchemas(nextSchemas);
+    setActiveSchemaId(newSchema.id);
+    setChecklist(createChecklistFromSchema(newSchema));
     setExtractedData({});
     setFlags([]);
     setPhotos([]);
@@ -694,8 +709,9 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
         ) : (
           <>
             <ModeSwitcher
-              activeSchemaId={activeSchema.id}
+              activeSchema={activeSchema}
               onSelectSchema={handleSchemaSelect}
+              onOpenQuickWizard={() => setQuickWizardOpen(true)}
             />
             <FieldCaptureUI
               schema={activeSchema}
@@ -820,9 +836,17 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
         onClose={() => setTelemetryOpen(false)}
       />
 
+      <QuickChecklistWizard
+        isOpen={quickWizardOpen}
+        onClose={() => setQuickWizardOpen(false)}
+        onCreateAndTest={handleCreateQuickLocalSchema}
+        onRequestMicroNodeWithSchema={() => setUpgradeModalOpen(true)}
+      />
+
       <MicroNodeUpgradeModal
         isOpen={upgradeModalOpen}
         onClose={() => setUpgradeModalOpen(false)}
+        customSchema={!BUILT_IN_SCHEMA_IDS.has(activeSchema.id) ? activeSchema : null}
       />
 
       <FeedbackDrawer
