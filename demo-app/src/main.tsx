@@ -57,7 +57,7 @@ function RootRouter() {
   };
 
   if (normalizedPath === '/app' || normalizedPath.startsWith('/app/')) {
-    return <App onNavigateHome={() => navigate('/')} />;
+    return <App onNavigateHome={() => navigate('/')} onNavigate={navigate} />;
   }
 
   if (normalizedPath === '/faq') {

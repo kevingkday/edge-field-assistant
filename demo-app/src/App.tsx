@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Cloud, CloudOff, Lock, MessageSquare, Monitor, ShieldCheck, Smartphone } from 'lucide-react';
+import { Activity, Cloud, CloudOff, HelpCircle, Lock, MessageSquare, Monitor, ShieldCheck, Smartphone } from 'lucide-react';
 import {
   FieldAssistantRouter,
   createChecklistFromSchema,
@@ -96,9 +96,10 @@ function useIsDesktop(): boolean {
 
 interface AppProps {
   onNavigateHome?: () => void;
+  onNavigate?: (path: string) => void;
 }
 
-export default function App({ onNavigateHome }: AppProps = {}) {
+export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
   const isDesktop = useIsDesktop();
   const [desktopView, setDesktopView] = useState<'studio' | 'field'>('field');
 
@@ -642,6 +643,21 @@ export default function App({ onNavigateHome }: AppProps = {}) {
             </span>
           )}
 
+          <a
+            href="/faq"
+            className="btn"
+            style={{ textDecoration: 'none' }}
+            onClick={(e) => {
+              if (onNavigate && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                e.preventDefault();
+                onNavigate('/faq');
+              }
+            }}
+            title="How TwinRover works (FAQ)"
+          >
+            <HelpCircle size={15} /> FAQ
+          </a>
+
           <button type="button" className="btn" onClick={() => setFeedbackOpen(true)}>
             <MessageSquare size={15} /> Feedback
           </button>
@@ -709,6 +725,64 @@ export default function App({ onNavigateHome }: AppProps = {}) {
           </>
         )}
       </main>
+
+      <footer className="app-footer">
+        <div className="app-footer-inner">
+          <span>
+            &copy; {new Date().getFullYear()}{' '}
+            <a href="https://www.oceanfalls.com" target="_blank" rel="noopener noreferrer">
+              <strong>Ocean Falls Technology Corp.</strong>
+            </a>{' '}
+            • British Columbia, Canada
+          </span>
+          <div className="app-footer-links">
+            <a
+              href="/"
+              onClick={(e) => {
+                if (onNavigateHome && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigateHome();
+                }
+              }}
+            >
+              Overview
+            </a>
+            <a
+              href="/faq"
+              onClick={(e) => {
+                if (onNavigate && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigate('/faq');
+                }
+              }}
+            >
+              FAQ
+            </a>
+            <a
+              href="/privacy"
+              onClick={(e) => {
+                if (onNavigate && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigate('/privacy');
+                }
+              }}
+            >
+              Privacy
+            </a>
+            <a
+              href="/terms"
+              onClick={(e) => {
+                if (onNavigate && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+                  e.preventDefault();
+                  onNavigate('/terms');
+                }
+              }}
+            >
+              Terms
+            </a>
+          </div>
+        </div>
+      </footer>
 
       <SchemaBuilder
         isOpen={schemaModalOpen}
