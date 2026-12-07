@@ -39,7 +39,7 @@ export interface Env {
   SCHEMAS_DB?: D1Database;
   SCHEMAS_KV?: KVNamespace;
   SCHEMA_ADMIN_TOKEN?: string;
-  RESEND_API_KEY?: string;
+  SENDGRID_API_KEY?: string;
   NOTIFY_EMAIL?: string;
   NOTIFY_FROM?: string;
   EMAIL?: SendEmailBinding;
@@ -524,7 +524,22 @@ async function handleModelProxyRequest(request: Request): Promise<Response> {
 }
 
 const DEFAULT_NOTIFY_EMAIL = 'kevin@oceanfalls.com';
-const DEFAULT_NOTIFY_FROM = 'TwinRover <onboarding@resend.dev>';
+const DEFAULT_NOTIFY_FROM_EMAIL = 'kevin@oceanfalls.com';
+const DEFAULT_NOTIFY_FROM_NAME = 'TwinRover';
+
+function parseFromAddress(raw?: string): { email: string; name: string } {
+  const trimmed = raw?.trim();
+  if (!trimmed) {
+    return { email: DEFAULT_NOTIFY_FROM_EMAIL, name: DEFAULT_NOTIFY_FROM_NAME };
+  }
+  const match = trimmed.match(/^(.*)<([^>]+)>$/);
+  if (match) {
+    const name = match[1].trim().replace(/^["']|["']$/g, '') || DEFAULT_NOTIFY_FROM_NAME;
+    const email = match[2].trim() || DEFAULT_NOTIFY_FROM_EMAIL;
+    return { email, name };
+  }
+  return { email: trimmed, name: DEFAULT_NOTIFY_FROM_NAME };
+}
 
 function escapeHtml(value: string): string {
   return value
@@ -544,42 +559,44 @@ async function sendNotificationEmail(
   }
 ): Promise<void> {
   const to = env.NOTIFY_EMAIL?.trim() || DEFAULT_NOTIFY_EMAIL;
-  const from = env.NOTIFY_FROM?.trim() || DEFAULT_NOTIFY_FROM;
+  const from = parseFromAddress(env.NOTIFY_FROM);
 
-  if (env.RESEND_API_KEY?.trim()) {
+  if (env.SENDGRID_API_KEY?.trim()) {
     try {
       const payload: Record<string, unknown> = {
-        from,
-        to: [to],
+        personalizations: [{ to: [{ email: to }] }],
+        from: { email: from.email, name: from.name },
         subject: opts.subject,
-        text: opts.text,
-        html: opts.html,
+        content: [
+          { type: 'text/plain', value: opts.text },
+          { type: 'text/html', value: opts.html },
+        ],
       };
       if (opts.replyTo) {
-        payload.reply_to = opts.replyTo;
+        payload.reply_to = { email: opts.replyTo };
       }
-      const resp = await fetch('https://api.resend.com/emails', {
+      const resp = await fetch('https://api.sendgrid.com/v3/mail/send', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${env.RESEND_API_KEY.trim()}`,
+          Authorization: `Bearer ${env.SENDGRID_API_KEY.trim()}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify(payload),
       });
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => '');
-        console.error('Resend email notification failed:', resp.status, errBody);
+        console.error('SendGrid email notification failed:', resp.status, errBody);
       }
       return;
     } catch (err) {
-      console.error('Resend email notification error:', err);
+      console.error('SendGrid email notification error:', err);
     }
   }
 
   if (env.EMAIL) {
     try {
       await env.EMAIL.send({
-        from,
+        from: { email: from.email, name: from.name },
         to,
         replyTo: opts.replyTo || undefined,
         subject: opts.subject,
