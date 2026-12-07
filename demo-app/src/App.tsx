@@ -26,10 +26,7 @@ import { SchemaBuilder } from './components/SchemaBuilder';
 import { SovereigntyBanner, type RuntimeModeLabel } from './components/SovereigntyBanner';
 import { TelemetryDrawer } from './components/TelemetryDrawer';
 import { flushFeedbackQueue, type FeedbackDiagnostics } from './utils/feedbackQueue';
-import {
-  attachExistingBackgroundDownload,
-  startBackgroundModelDownload,
-} from './utils/backgroundModelDownload';
+import { attachExistingBackgroundDownload } from './utils/backgroundModelDownload';
 import {
   loadAdminToken,
   loadAndSyncSchemas,
@@ -361,30 +358,9 @@ export default function App({ onNavigateHome }: AppProps = {}) {
   const handleDownloadModel = async () => {
     autoResumePendingRef.current = false;
     setDownloadingModel(true);
-    setDownloadProgress({ percent: 0, receivedBytes: 0, totalBytes: 0 });
-    setDownloadStatusNote(null);
-
-    const activeEntry = availableModels.find((m) => m.id === activeModelId);
-    const estimatedBytes = activeEntry?.size_mb ? activeEntry.size_mb * 1024 * 1024 : 0;
-
-    // 1. Prefer OS-level Background Fetch API (Chrome/Edge on Android & Desktop) so downloads continue if the user leaves the page
-    const bg = await startBackgroundModelDownload(
-      activeModelConfig,
-      estimatedBytes,
-      (prog) => setDownloadProgress(prog)
-    );
-    if (bg.started) {
-      bgCleanupRef.current?.();
-      bgCleanupRef.current = bg.cleanup;
-      setDownloadStatusNote(
-        'Background download active — safe to switch apps or lock your screen.'
-      );
-      return;
-    }
-
-    // 2. Fallback for iOS Safari / browsers without Background Fetch: streaming fetch with Range auto-resume on return
+    setDownloadProgress((prev) => prev || { percent: 0, receivedBytes: 0, totalBytes: 0 });
     setDownloadStatusNote(
-      'Streaming to OPFS — if you switch apps, download will auto-resume when you return.'
+      'Downloading in resumable 16 MB chunks — auto-retries stalls and resumes if you switch apps.'
     );
     try {
       await downloadModelToOpfs((prog) => setDownloadProgress(prog), undefined, activeModelConfig);
@@ -402,7 +378,7 @@ export default function App({ onNavigateHome }: AppProps = {}) {
         );
       } else {
         setDownloadStatusNote(
-          err instanceof Error ? err.message : 'Model download failed. Tap Download to resume.'
+          err instanceof Error ? err.message : 'Model download paused. Tap Download to resume.'
         );
       }
     } finally {
@@ -565,7 +541,13 @@ export default function App({ onNavigateHome }: AppProps = {}) {
     lastResult?.backend === 'remote_vision' ||
     (capability.state !== 'opfs_cached' && remoteEndpointUrl.trim().length > 0)
       ? 'MicroNode Fallback'
-      : 'Gemma 4 WebGPU (Offline Ready)';
+      : capability.state === 'opfs_cached'
+        ? 'Gemma 4 WebGPU (Offline Ready)'
+        : downloadingModel
+          ? 'Downloading Gemma 4 Model...'
+          : capability.state === 'ready_to_download'
+            ? 'WebGPU Ready (Model Not Cached)'
+            : 'WebGPU Unavailable (MicroNode Required)';
 
   const feedbackDiagnostics: FeedbackDiagnostics = {
     userAgent: typeof navigator !== 'undefined' ? navigator.userAgent : 'unknown',

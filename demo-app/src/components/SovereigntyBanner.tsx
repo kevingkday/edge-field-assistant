@@ -1,7 +1,12 @@
 import React from 'react';
 import { ArrowRight, ShieldCheck } from 'lucide-react';
 
-export type RuntimeModeLabel = 'Gemma 4 WebGPU (Offline Ready)' | 'MicroNode Fallback';
+export type RuntimeModeLabel =
+  | 'Gemma 4 WebGPU (Offline Ready)'
+  | 'Downloading Gemma 4 Model...'
+  | 'WebGPU Ready (Model Not Cached)'
+  | 'MicroNode Fallback'
+  | 'WebGPU Unavailable (MicroNode Required)';
 
 interface SovereigntyBannerProps {
   runtimeMode: RuntimeModeLabel;
@@ -12,7 +17,7 @@ export const SovereigntyBanner: React.FC<SovereigntyBannerProps> = ({
   runtimeMode,
   onOpenUpgradeModal,
 }) => {
-  const isFallback = runtimeMode === 'MicroNode Fallback';
+  const isOfflineReady = runtimeMode === 'Gemma 4 WebGPU (Offline Ready)';
 
   return (
     <div className="sovereignty-banner" role="region" aria-label="Zero-Cloud Sovereignty Status">
@@ -22,7 +27,7 @@ export const SovereigntyBanner: React.FC<SovereigntyBannerProps> = ({
           <span>100% Local On-Device AI • Zero Cloud Uploads</span>
         </span>
         <span
-          className={`sovereignty-runtime ${isFallback ? 'is-fallback' : ''}`}
+          className={`sovereignty-runtime ${!isOfflineReady ? 'is-fallback' : ''}`}
           title="Active FieldAssistantRouter runtime mode"
         >
           {runtimeMode}

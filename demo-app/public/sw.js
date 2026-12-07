@@ -123,17 +123,10 @@ self.addEventListener('backgroundfetchsuccess', (event) => {
         }
 
         const root = await navigator.storage.getDirectory();
-        const tempName = `${filename}.bgwrite`;
-        const tempHandle = await root.getFileHandle(tempName, { create: true });
-        const tempWritable = await tempHandle.createWritable();
-        await response.body.pipeTo(tempWritable);
-
         const finalHandle = await root.getFileHandle(filename, { create: true });
         const finalWritable = await finalHandle.createWritable();
-        const tempFile = await tempHandle.getFile();
-        await tempFile.stream().pipeTo(finalWritable);
+        await response.body.pipeTo(finalWritable);
 
-        await root.removeEntry(tempName).catch(() => {});
         await root.removeEntry(`${filename}.downloading`).catch(() => {});
 
         await event.updateUI({ title: 'TwinRover AI Model Ready (100% Offline)' });
