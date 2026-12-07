@@ -19,11 +19,30 @@ interface Fetcher {
   fetch(request: Request): Promise<Response>;
 }
 
+interface ExecutionContext {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+interface SendEmailBinding {
+  send(message: {
+    from: string | { email: string; name?: string };
+    to: string | string[];
+    replyTo?: string;
+    subject: string;
+    text?: string;
+    html?: string;
+  }): Promise<unknown>;
+}
+
 export interface Env {
   ASSETS?: Fetcher;
   SCHEMAS_DB?: D1Database;
   SCHEMAS_KV?: KVNamespace;
   SCHEMA_ADMIN_TOKEN?: string;
+  RESEND_API_KEY?: string;
+  NOTIFY_EMAIL?: string;
+  NOTIFY_FROM?: string;
+  EMAIL?: SendEmailBinding;
 }
 
 interface SchemaRow {
@@ -504,7 +523,80 @@ async function handleModelProxyRequest(request: Request): Promise<Response> {
   }
 }
 
-async function handleFeedbackRequest(request: Request, env: Env): Promise<Response> {
+const DEFAULT_NOTIFY_EMAIL = 'kevin@oceanfalls.com';
+const DEFAULT_NOTIFY_FROM = 'TwinRover <onboarding@resend.dev>';
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+async function sendNotificationEmail(
+  env: Env,
+  opts: {
+    subject: string;
+    text: string;
+    html: string;
+    replyTo?: string | null;
+  }
+): Promise<void> {
+  const to = env.NOTIFY_EMAIL?.trim() || DEFAULT_NOTIFY_EMAIL;
+  const from = env.NOTIFY_FROM?.trim() || DEFAULT_NOTIFY_FROM;
+
+  if (env.RESEND_API_KEY?.trim()) {
+    try {
+      const payload: Record<string, unknown> = {
+        from,
+        to: [to],
+        subject: opts.subject,
+        text: opts.text,
+        html: opts.html,
+      };
+      if (opts.replyTo) {
+        payload.reply_to = opts.replyTo;
+      }
+      const resp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${env.RESEND_API_KEY.trim()}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => '');
+        console.error('Resend email notification failed:', resp.status, errBody);
+      }
+      return;
+    } catch (err) {
+      console.error('Resend email notification error:', err);
+    }
+  }
+
+  if (env.EMAIL) {
+    try {
+      await env.EMAIL.send({
+        from,
+        to,
+        replyTo: opts.replyTo || undefined,
+        subject: opts.subject,
+        text: opts.text,
+        html: opts.html,
+      });
+    } catch (err) {
+      console.error('Cloudflare Email binding send error:', err);
+    }
+  }
+}
+
+async function handleFeedbackRequest(
+  request: Request,
+  env: Env,
+  ctx?: ExecutionContext
+): Promise<Response> {
   const method = request.method.toUpperCase();
 
   if (method === 'GET') {
@@ -605,6 +697,34 @@ async function handleFeedbackRequest(request: Request, env: Env): Promise<Respon
 
     console.log(JSON.stringify({ type: 'tester_feedback', ...row }));
 
+    const feedbackEmailPromise = sendNotificationEmail(env, {
+      subject: `[TwinRover Feedback] ${row.rating}`,
+      replyTo: row.email,
+      text: [
+        'New TwinRover Tester Feedback',
+        '',
+        `Rating: ${row.rating}`,
+        `Email: ${row.email || '(not provided)'}`,
+        `Message: ${row.message}`,
+        '',
+        `Diagnostics: ${row.diagnostics_json}`,
+        `Submitted: ${row.created_at}`,
+      ].join('\n'),
+      html: `
+        <h2>New TwinRover Tester Feedback</h2>
+        <p><strong>Rating:</strong> ${escapeHtml(row.rating)}</p>
+        <p><strong>Email:</strong> ${escapeHtml(row.email || '(not provided)')}</p>
+        <p><strong>Message:</strong><br/>${escapeHtml(row.message).replace(/\n/g, '<br/>')}</p>
+        <p><strong>Diagnostics:</strong> <code>${escapeHtml(row.diagnostics_json)}</code></p>
+        <p style="color:#64748b;font-size:12px;">Submitted: ${escapeHtml(row.created_at)}</p>
+      `,
+    });
+    if (ctx) {
+      ctx.waitUntil(feedbackEmailPromise);
+    } else {
+      await feedbackEmailPromise;
+    }
+
     if (env.SCHEMAS_DB) {
       try {
         await env.SCHEMAS_DB.prepare(
@@ -630,7 +750,11 @@ async function handleFeedbackRequest(request: Request, env: Env): Promise<Respon
   return jsonResponse({ error: 'Method not allowed' }, 405);
 }
 
-async function handleLeadRequest(request: Request, env: Env): Promise<Response> {
+async function handleLeadRequest(
+  request: Request,
+  env: Env,
+  ctx?: ExecutionContext
+): Promise<Response> {
   const method = request.method.toUpperCase();
 
   if (method === 'GET') {
@@ -718,19 +842,49 @@ async function handleLeadRequest(request: Request, env: Env): Promise<Response> 
 
     console.log(JSON.stringify({ type: 'micronode_lead', ...row }));
 
-    // Best-effort forward to oceanfalls.com/api/lead without ever blocking or failing the user
-    fetch('https://oceanfalls.com/api/lead', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name: row.name,
-        company: row.company,
-        email: row.email,
-        teamSize: row.team_size,
-        source: row.source,
-        createdAt: row.created_at,
+    const notifyWork = Promise.allSettled([
+      sendNotificationEmail(env, {
+        subject: `[TwinRover Demo Request] ${row.company} (${row.team_size} staff)`,
+        replyTo: row.email,
+        text: [
+          'New TwinRover MicroNode Demo Request',
+          '',
+          `Name: ${row.name}`,
+          `Company: ${row.company}`,
+          `Email: ${row.email}`,
+          `Team Size: ${row.team_size}`,
+          `Source: ${row.source}`,
+          `Submitted: ${row.created_at}`,
+        ].join('\n'),
+        html: `
+          <h2>New TwinRover MicroNode Demo Request</h2>
+          <p><strong>Name:</strong> ${escapeHtml(row.name)}</p>
+          <p><strong>Company:</strong> ${escapeHtml(row.company)}</p>
+          <p><strong>Email:</strong> <a href="mailto:${escapeHtml(row.email)}">${escapeHtml(row.email)}</a></p>
+          <p><strong>Team Size:</strong> ${escapeHtml(row.team_size)}</p>
+          <p><strong>Source:</strong> ${escapeHtml(row.source)}</p>
+          <p style="color:#64748b;font-size:12px;">Submitted: ${escapeHtml(row.created_at)}</p>
+        `,
       }),
-    }).catch(() => {});
+      fetch('https://oceanfalls.com/api/lead', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: row.name,
+          company: row.company,
+          email: row.email,
+          teamSize: row.team_size,
+          source: row.source,
+          createdAt: row.created_at,
+        }),
+      }),
+    ]);
+
+    if (ctx) {
+      ctx.waitUntil(notifyWork);
+    } else {
+      await notifyWork;
+    }
 
     if (env.SCHEMAS_DB) {
       try {
@@ -769,7 +923,7 @@ async function handleLeadRequest(request: Request, env: Env): Promise<Response> 
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
 
     if (url.pathname === '/api/schemas') {
@@ -785,11 +939,11 @@ export default {
     }
 
     if (url.pathname === '/api/feedback') {
-      return handleFeedbackRequest(request, env);
+      return handleFeedbackRequest(request, env, ctx);
     }
 
     if (url.pathname === '/api/lead') {
-      return handleLeadRequest(request, env);
+      return handleLeadRequest(request, env, ctx);
     }
 
     if (env.ASSETS) {
