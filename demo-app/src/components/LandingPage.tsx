@@ -131,6 +131,12 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
               MicroNode Sync
             </a>
             <a
+              href="/faq"
+              onClick={(e) => handleAppLinkClick(e, '/faq')}
+            >
+              FAQ
+            </a>
+            <a
               href="https://www.oceanfalls.com/security-brief.html"
               target="_blank"
               rel="noreferrer"
@@ -452,11 +458,11 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
       <footer className="landing-footer">
         <div className="landing-footer-inner">
           <span>
-            TwinRover is a Sovereign Edge AI product built by{' '}
+            &copy; {new Date().getFullYear()}{' '}
             <a href="https://www.oceanfalls.com" target="_blank" rel="noopener noreferrer">
               <strong>Ocean Falls Technology Corp.</strong>
             </a>{' '}
-            • British Columbia, Canada
+            • Sovereign Edge AI • British Columbia, Canada
           </span>
           <div className="landing-footer-links">
             <a
@@ -464,6 +470,24 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
               onClick={(e) => handleAppLinkClick(e, '/app')}
             >
               Edge Sandbox
+            </a>
+            <a
+              href="/faq"
+              onClick={(e) => handleAppLinkClick(e, '/faq')}
+            >
+              FAQ
+            </a>
+            <a
+              href="/privacy"
+              onClick={(e) => handleAppLinkClick(e, '/privacy')}
+            >
+              Privacy
+            </a>
+            <a
+              href="/terms"
+              onClick={(e) => handleAppLinkClick(e, '/terms')}
+            >
+              Terms
             </a>
             <a href="/embed-demo.html">Embed Demo</a>
             <a
