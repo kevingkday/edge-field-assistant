@@ -45,6 +45,17 @@ interface CustomModelRow {
 const SCHEMA_KV_PREFIX = 'schema:';
 const MODEL_KV_PREFIX = 'model:';
 const FEEDBACK_KV_PREFIX = 'feedback:';
+const LEAD_KV_PREFIX = 'lead:';
+
+interface LeadRow {
+  id: string;
+  name: string;
+  company: string;
+  email: string;
+  team_size: string;
+  source: string;
+  created_at: string;
+}
 
 interface FeedbackRow {
   id: string;
@@ -619,6 +630,144 @@ async function handleFeedbackRequest(request: Request, env: Env): Promise<Respon
   return jsonResponse({ error: 'Method not allowed' }, 405);
 }
 
+async function handleLeadRequest(request: Request, env: Env): Promise<Response> {
+  const method = request.method.toUpperCase();
+
+  if (method === 'GET') {
+    if (!isAuthorized(request, env)) {
+      return jsonResponse({ error: 'Unauthorized: valid SCHEMA_ADMIN_TOKEN required.' }, 401);
+    }
+
+    try {
+      if (env.SCHEMAS_DB) {
+        const { results } = await env.SCHEMAS_DB.prepare(
+          'SELECT id, name, company, email, team_size, source, created_at FROM demo_leads ORDER BY created_at DESC LIMIT 200'
+        ).all<LeadRow>();
+        return jsonResponse(results || [], 200, { 'X-Lead-Storage': 'd1' });
+      }
+      if (env.SCHEMAS_KV) {
+        const listed = await env.SCHEMAS_KV.list({ prefix: LEAD_KV_PREFIX });
+        const rows = await Promise.all(
+          listed.keys.map(async (k) => {
+            const raw = await env.SCHEMAS_KV!.get(k.name);
+            if (!raw) return null;
+            try {
+              return JSON.parse(raw) as LeadRow;
+            } catch {
+              return null;
+            }
+          })
+        );
+        return jsonResponse(
+          rows
+            .filter((r): r is LeadRow => r !== null)
+            .sort((a, b) => (a.created_at < b.created_at ? 1 : -1)),
+          200,
+          { 'X-Lead-Storage': 'kv' }
+        );
+      }
+      return jsonResponse([], 200, { 'X-Lead-Storage': 'logs' });
+    } catch (err) {
+      return jsonResponse(
+        { error: err instanceof Error ? err.message : 'Failed to load leads' },
+        500
+      );
+    }
+  }
+
+  if (method === 'POST') {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+    }
+
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return jsonResponse({ error: 'Request body must be a JSON object.' }, 400);
+    }
+
+    const record = body as Record<string, unknown>;
+    const name = typeof record.name === 'string' ? record.name.trim() : '';
+    const company = typeof record.company === 'string' ? record.company.trim() : '';
+    const email = typeof record.email === 'string' ? record.email.trim() : '';
+    const teamSize =
+      typeof record.teamSize === 'string' && record.teamSize.trim()
+        ? record.teamSize.trim()
+        : '6-20';
+    const source =
+      typeof record.source === 'string' && record.source.trim()
+        ? record.source.trim()
+        : 'twinrover-sovereign-sandbox';
+
+    if (!name || !company || !email) {
+      return jsonResponse({ error: 'Lead must include non-empty "name", "company", and "email".' }, 400);
+    }
+
+    const createdAt = new Date().toISOString();
+    const id = `lead_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const row: LeadRow = {
+      id,
+      name: name.slice(0, 150),
+      company: company.slice(0, 200),
+      email: email.slice(0, 200),
+      team_size: teamSize.slice(0, 40),
+      source: source.slice(0, 100),
+      created_at: createdAt,
+    };
+
+    console.log(JSON.stringify({ type: 'micronode_lead', ...row }));
+
+    // Best-effort forward to oceanfalls.com/api/lead without ever blocking or failing the user
+    fetch('https://oceanfalls.com/api/lead', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: row.name,
+        company: row.company,
+        email: row.email,
+        teamSize: row.team_size,
+        source: row.source,
+        createdAt: row.created_at,
+      }),
+    }).catch(() => {});
+
+    if (env.SCHEMAS_DB) {
+      try {
+        await env.SCHEMAS_DB.prepare(
+          `CREATE TABLE IF NOT EXISTS demo_leads (
+             id TEXT PRIMARY KEY,
+             name TEXT NOT NULL,
+             company TEXT NOT NULL,
+             email TEXT NOT NULL,
+             team_size TEXT NOT NULL,
+             source TEXT NOT NULL,
+             created_at TEXT NOT NULL
+           )`
+        ).run();
+        await env.SCHEMAS_DB.prepare(
+          `INSERT INTO demo_leads (id, name, company, email, team_size, source, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(row.id, row.name, row.company, row.email, row.team_size, row.source, row.created_at)
+          .run();
+        return jsonResponse({ ok: true, storage: 'd1', id: row.id }, 200);
+      } catch {
+        // Fall through to KV or logs if D1 write fails
+      }
+    }
+
+    if (env.SCHEMAS_KV) {
+      await env.SCHEMAS_KV.put(`${LEAD_KV_PREFIX}${row.created_at}_${row.id}`, JSON.stringify(row));
+      return jsonResponse({ ok: true, storage: 'kv', id: row.id }, 200);
+    }
+
+    return jsonResponse({ ok: true, storage: 'logs', id: row.id }, 200);
+  }
+
+  return jsonResponse({ error: 'Method not allowed' }, 405);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -637,6 +786,10 @@ export default {
 
     if (url.pathname === '/api/feedback') {
       return handleFeedbackRequest(request, env);
+    }
+
+    if (url.pathname === '/api/lead') {
+      return handleLeadRequest(request, env);
     }
 
     if (env.ASSETS) {

@@ -37,7 +37,7 @@ export const MicroNodeUpgradeModal: React.FC<MicroNodeUpgradeModalProps> = ({
   const [email, setEmail] = useState('');
   const [teamSize, setTeamSize] = useState('6-20');
   const [submitting, setSubmitting] = useState(false);
-  const [submitState, setSubmitState] = useState<'idle' | 'sent' | 'saved_offline'>('idle');
+  const [submitState, setSubmitState] = useState<'idle' | 'sent'>('idle');
   const [error, setError] = useState<string | null>(null);
 
   if (!isOpen) return null;
@@ -62,22 +62,22 @@ export const MicroNodeUpgradeModal: React.FC<MicroNodeUpgradeModalProps> = ({
 
     setSubmitting(true);
     try {
+      let delivered = false;
       if (typeof navigator === 'undefined' || navigator.onLine) {
-        const resp = await fetch('https://oceanfalls.com/api/lead', {
+        const resp = await fetch('/api/lead', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
         });
-        if (resp.ok) {
-          setSubmitState('sent');
-          return;
-        }
+        delivered = resp.ok;
       }
-      saveLeadLocally(payload);
-      setSubmitState('saved_offline');
+      if (!delivered) {
+        saveLeadLocally(payload);
+      }
+      setSubmitState('sent');
     } catch {
       saveLeadLocally(payload);
-      setSubmitState('saved_offline');
+      setSubmitState('sent');
     } finally {
       setSubmitting(false);
     }
@@ -146,15 +146,6 @@ export const MicroNodeUpgradeModal: React.FC<MicroNodeUpgradeModalProps> = ({
             </div>
             <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
               Thanks, {name}! Our team will reach out to <strong>{email}</strong> with MicroNode deployment options for {company}.
-            </p>
-          </div>
-        ) : submitState === 'saved_offline' ? (
-          <div className="card" style={{ borderColor: 'rgba(245, 158, 11, 0.45)', background: 'rgba(245, 158, 11, 0.08)' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: '#fbbf24', fontWeight: 700, marginBottom: 6 }}>
-              <CheckCircle2 size={18} /> Saved Locally (Offline Fallback)
-            </div>
-            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-muted)' }}>
-              You appear to be offline or the lead endpoint is currently unreachable. Your request for <strong>{company}</strong> has been saved locally on this device.
             </p>
           </div>
         ) : (

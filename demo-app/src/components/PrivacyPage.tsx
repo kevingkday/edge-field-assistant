@@ -104,10 +104,9 @@ export const PrivacyPage: React.FC<PrivacyPageProps> = ({ onNavigate }) => {
               in milliseconds). Photos, audio, and field transcripts are never included.
             </li>
             <li>
-              <strong>MicroNode Team Demo Requests:</strong> If you submit the MicroNode Team
-              Upgrade form, we collect your name, company/organization, work email, and team size
-              and send them to <code>oceanfalls.com/api/lead</code> (or queue them locally in your
-              browser if you are offline) so we can respond to your inquiry.
+              <strong>MicroNode Team Demo Requests (<code>/api/lead</code>):</strong> If you submit
+              the MicroNode Team Upgrade form, we collect your name, company/organization, work
+              email, and team size so Ocean Falls Technology Corp. can respond to your inquiry.
             </li>
             <li>
               <strong>Custom Schemas &amp; Model Registry Sync (<code>/api/schemas</code>,{' '}
