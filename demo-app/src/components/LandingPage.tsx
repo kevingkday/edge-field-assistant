@@ -214,10 +214,10 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
               <div className="landing-card-icon landing-icon-cyan">
                 <Cpu size={20} />
               </div>
-              <h3>1. Pocket Inference (100% Offline)</h3>
+              <h3>1. Pocket AI (100% Offline)</h3>
               <p>
-                Runs quantized multimodal AI (Gemma 4 via WebGPU) directly on your device&apos;s
-                chip. Zero bytes touch public cloud APIs.
+                Runs private multimodal AI (Gemma 4) directly on your phone or laptop. Zero bytes
+                touch public cloud APIs.
               </p>
             </div>
 
@@ -227,8 +227,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
               </div>
               <h3>2. Instant Structured Output</h3>
               <p>
-                Converts photos and spoken field notes into clean JSON checklists, inspection logs,
-                or CRM leads in seconds.
+                Converts photos and spoken field notes into clean structured checklists, inspection
+                logs, or CRM leads in seconds.
               </p>
             </div>
 
@@ -251,8 +251,8 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
             <span className="landing-section-kicker">TRY IT NOW • ZERO SETUP</span>
             <h2>Interactive Starter Workflows</h2>
             <p className="landing-section-desc">
-              Pick a workflow to launch the offline sandbox pre-configured with a domain schema and
-              sample test photos.
+              Pick a workflow to launch the offline sandbox pre-configured with a ready-to-use
+              checklist and sample test photos.
             </p>
           </div>
 
@@ -275,7 +275,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
                 Snap electrical panels, gauges, roofs, and safety hazards with hands-free voice
                 observations.
               </p>
-              <div className="landing-schema-tag">twincover-cope / oceanfalls-facility</div>
+              <div className="landing-schema-tag">Photo + voice checklist</div>
             </a>
 
             <a
@@ -296,7 +296,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
                 Capture business cards, invoices, or policy headers and dictate immediate CRM
                 follow-up notes.
               </p>
-              <div className="landing-schema-tag">twinflow-lead-intake</div>
+              <div className="landing-schema-tag">Card &amp; document scan</div>
             </a>
 
             <a
@@ -317,7 +317,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
                 Speak messy field or meeting notes and extract structured summaries, action items,
                 entities, and dates.
               </p>
-              <div className="landing-schema-tag">general-voice-notes</div>
+              <div className="landing-schema-tag">Voice to action items</div>
             </a>
           </div>
         </section>
@@ -382,16 +382,16 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
               </p>
               <ul className="landing-tier-list">
                 <li>
-                  <Check size={15} /> On-device WebGPU inference (Gemma 4)
+                  <Check size={15} /> Private AI that runs directly on your phone or laptop (Gemma 4)
                 </li>
                 <li>
                   <Check size={15} /> Unlimited offline photo &amp; voice captures
                 </li>
                 <li>
-                  <Check size={15} /> 3 built-in starter schemas + JSON export
+                  <Check size={15} /> 3 built-in starter workflows + custom checklist builder
                 </li>
                 <li>
-                  <Check size={15} /> <code>0 bytes</code> external cloud egress
+                  <Check size={15} /> Zero cloud uploads — data stays on your device
                 </li>
               </ul>
               <a
@@ -419,7 +419,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onNavigateApp }) => {
                   <Check size={15} /> Automatic fallback for older / low-RAM phones
                 </li>
                 <li>
-                  <Check size={15} /> Multi-document visual RAG (100+ page PDFs)
+                  <Check size={15} /> Private search across 100+ page internal PDFs
                 </li>
                 <li>
                   <Check size={15} /> BC FIPPA / OCAP® sovereign hardware &amp; SLA

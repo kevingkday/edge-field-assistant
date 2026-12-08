@@ -203,7 +203,14 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       {/* 3-State Capability & OPFS Model Bar */}
-      <div className="card" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        {capability.state === 'ready_to_download' && (
+          <div style={{ fontSize: 13, color: 'var(--text-muted)', lineHeight: 1.45 }}>
+            Downloads the private AI model once to your device so it works 100% offline in Airplane
+            Mode with zero cloud uploads.
+          </div>
+        )}
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           {capability.state === 'opfs_cached' ? (
             <span className="pill pill-green">
@@ -292,10 +299,11 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
         </div>
 
         {downloadStatusNote && (
-          <div style={{ width: '100%', fontSize: 12, color: '#7dd3fc', paddingTop: 4 }}>
+          <div style={{ width: '100%', fontSize: 12, color: '#7dd3fc', paddingTop: 2 }}>
             {downloadStatusNote}
           </div>
         )}
+        </div>
       </div>
 
       {/* Main Mobile-First Capture & Checklist Grid */}

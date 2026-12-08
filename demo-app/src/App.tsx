@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Activity, Cloud, CloudOff, HelpCircle, Lock, MessageSquare, Monitor, ShieldCheck, Smartphone } from 'lucide-react';
+import { Activity, Cloud, CloudOff, HelpCircle, Lock, MessageSquare, Monitor, ShieldCheck, Smartphone, X } from 'lucide-react';
 import {
   FieldAssistantRouter,
   createChecklistFromSchema,
@@ -97,6 +97,8 @@ function useIsDesktop(): boolean {
   return isDesktop;
 }
 
+const QUICKSTART_DISMISSED_KEY = 'twinrover_quickstart_dismissed_v1';
+
 interface AppProps {
   onNavigateHome?: () => void;
   onNavigate?: (path: string) => void;
@@ -160,6 +162,13 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
   );
   const [schemaModalOpen, setSchemaModalOpen] = useState(false);
   const [quickWizardOpen, setQuickWizardOpen] = useState(false);
+  const [quickStartDismissed, setQuickStartDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(QUICKSTART_DISMISSED_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
   const [telemetryOpen, setTelemetryOpen] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
@@ -684,6 +693,39 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
       </header>
 
       <main className="main-container" style={showDesktopStudio ? { maxWidth: 1320 } : undefined}>
+        {!quickStartDismissed && !showDesktopStudio && (
+          <div className="quickstart-bar" role="region" aria-label="Quick start steps">
+            <div className="quickstart-steps">
+              <span className={`quickstart-step ${capability.state === 'opfs_cached' ? 'is-done' : ''}`}>
+                <strong>1.</strong> Download model once
+              </span>
+              <span className="quickstart-arrow" aria-hidden="true">→</span>
+              <span className="quickstart-step">
+                <strong>2.</strong> Snap a photo or tap Try Sample Photo
+              </span>
+              <span className="quickstart-arrow" aria-hidden="true">→</span>
+              <span className="quickstart-step">
+                <strong>3.</strong> Turn on Airplane Mode to test offline
+              </span>
+            </div>
+            <button
+              type="button"
+              className="quickstart-dismiss"
+              aria-label="Dismiss quick start bar"
+              title="Dismiss"
+              onClick={() => {
+                setQuickStartDismissed(true);
+                try {
+                  localStorage.setItem(QUICKSTART_DISMISSED_KEY, '1');
+                } catch {
+                  // ignore storage errors
+                }
+              }}
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
         {showDesktopStudio ? (
           <DesktopStudio
             schemas={schemas}
