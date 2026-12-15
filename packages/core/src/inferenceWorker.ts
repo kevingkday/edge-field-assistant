@@ -4,7 +4,13 @@
  * <=768px image + transcript + current checklist JSON) without retaining
  * historical raw images in the LLM context window.
  */
-import { Backend, Engine, loadLiteRtLm, type ContentPart } from '@litert-lm/core';
+import {
+  Backend,
+  Engine,
+  SamplerType,
+  loadLiteRtLm,
+  type ContentPart,
+} from '@litert-lm/core';
 import {
   buildStatelessTurnPrompt,
   parseAndNormalizeStepResponse,
@@ -76,7 +82,7 @@ async function ensureWasmLoaded(wasmBaseUrl = '/wasm/'): Promise<void> {
 async function getOrCreateEngine(
   wasmBaseUrl = '/wasm/',
   modelFilename = DEFAULT_MODEL_CONFIG.filename,
-  maxNumTokens = 4096
+  maxNumTokens = 2048
 ): Promise<Engine> {
   if (engineInstance) return engineInstance;
   if (enginePromise) return enginePromise;
@@ -87,16 +93,34 @@ async function getOrCreateEngine(
     const fileHandle = await root.getFileHandle(modelFilename, { create: false });
     const modelFile = await fileHandle.getFile();
 
+    const baseSettings = {
+      model: modelFile,
+      backend: Backend.GPU,
+      visionBackend: Backend.GPU,
+      mainExecutorSettings: {
+        maxNumTokens,
+        maxNumImages: 1,
+        samplerBackend: Backend.CPU,
+      },
+    };
+
     try {
-      engineInstance = await Engine.create({
-        model: modelFile,
-        backend: Backend.GPU,
-        visionBackend: Backend.GPU,
-        mainExecutorSettings: {
-          maxNumTokens,
-          maxNumImages: 1,
-        },
-      });
+      try {
+        engineInstance = await Engine.create({
+          ...baseSettings,
+          // 280 vision tokens matches Gemma 4's mid-resolution signature: sharp enough for
+          // receipts/OCR while keeping mobile WebGPU prefill fast and within FP16 limits.
+          maxVisionTokensPerImage: 280,
+        });
+      } catch (visionBudgetErr) {
+        const budgetMsg =
+          visionBudgetErr instanceof Error ? visionBudgetErr.message : String(visionBudgetErr);
+        if (/vision.*token|signature/i.test(budgetMsg)) {
+          engineInstance = await Engine.create(baseSettings);
+        } else {
+          throw visionBudgetErr;
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (/vision|image|modality|signature|encoder/i.test(msg)) {
@@ -152,8 +176,35 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         payload.maxNumTokens
       );
 
-      // Single-turn fresh conversation so historical raw images never accumulate in RAM/context
-      conversation = await engine.createConversation();
+      // Single-turn fresh conversation with deterministic CPU greedy sampling,
+      // thinking disabled, and a bounded output token budget so mobile WebGPU
+      // avoids high-temperature token drift and 60s runaway generations.
+      conversation = await engine.createConversation({
+        filterChannelContentFromKvCache: true,
+        preface: {
+          messages: [
+            {
+              role: 'system',
+              content:
+                'You are a precise field inspection and OCR JSON extraction engine. Always respond in English with ONLY a single valid JSON object matching the requested schema. Do not output markdown fences, commentary, or bounding-box tags.',
+            },
+          ],
+          extra_context: {
+            enable_thinking: false,
+          },
+        },
+        sessionConfig: {
+          visionModalityEnabled: true,
+          maxOutputTokens: 768,
+          samplerBackend: Backend.CPU,
+          samplerParams: {
+            type: SamplerType.GREEDY,
+            temperature: 0,
+            k: 1,
+            p: 1,
+          },
+        },
+      });
       const contentParts: ContentPart[] = [];
       if (payload.imageBuffer) {
         contentParts.push({ type: 'image', data: new Uint8Array(payload.imageBuffer) });

@@ -102,6 +102,25 @@ function formatErrorDetails(err: unknown): string {
   return typeof err === 'string' ? err : JSON.stringify(err, null, 2);
 }
 
+function formatExtractedValue(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (Array.isArray(value)) {
+    return value
+      .map((item) =>
+        item && typeof item === 'object' ? JSON.stringify(item) : String(item)
+      )
+      .join(', ');
+  }
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
+  }
+}
+
 export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
   schema,
   checklist,
@@ -922,7 +941,8 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                     {Object.entries(extractedData).map(([k, v]) => (
                       <span key={k} className="pill">
-                        <span style={{ color: 'var(--text-muted)' }}>{k}:</span> {String(v)}
+                        <span style={{ color: 'var(--text-muted)' }}>{k}:</span>{' '}
+                        {formatExtractedValue(v)}
                       </span>
                     ))}
                   </div>
@@ -1018,7 +1038,7 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                       {Object.entries(item.extractedData).map(([k, v]) => (
                         <span key={k} className="pill pill-green" style={{ fontSize: 11 }}>
-                          {k}: {String(v)}
+                          {k}: {formatExtractedValue(v)}
                         </span>
                       ))}
                     </div>
