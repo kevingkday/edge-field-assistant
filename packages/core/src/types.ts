@@ -97,6 +97,8 @@ export interface StepEvaluationInput {
   checklist: ChecklistItemState[];
   transcript: string;
   imageBlob?: Blob | null;
+  /** Optional abort signal to cancel an in-flight evaluation step. */
+  signal?: AbortSignal;
 }
 
 export interface StepEvaluationResult {
@@ -110,6 +112,10 @@ export interface StepEvaluationResult {
   engine: string;
   backend: InferenceBackend;
   latencyMs: number;
+  /** Raw model text when structured JSON parsing failed and fell back to plain text. */
+  raw_text?: string;
+  /** True when the result fell back to raw extracted text instead of parsed checklist JSON. */
+  parse_fallback?: boolean;
 }
 
 export interface CapturedMediaEntry {

@@ -1,3 +1,4 @@
+import { parseModelJson } from './parseModelJson.js';
 import type {
   ChecklistItemState,
   FieldAppSchema,
@@ -57,23 +58,113 @@ Rules:
 }
 
 /**
- * Parses a JSON object from raw LLM text output, stripping optional markdown fences.
+ * Parses a JSON object from raw LLM text output, stripping optional markdown fences
+ * and repairing common small-model JSON formatting quirks.
  */
 export function extractJsonObject(rawText: string): Record<string, unknown> {
-  const cleaned = String(rawText || '')
-    .replace(/^```(?:json)?/i, '')
-    .replace(/```$/i, '')
-    .trim();
-  const start = cleaned.indexOf('{');
-  const end = cleaned.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) {
-    throw new Error('Model did not return a valid JSON object.');
+  const parsed = parseModelJson(rawText);
+  if (!parsed.ok) {
+    throw new Error(parsed.error);
   }
-  const parsed = JSON.parse(cleaned.slice(start, end + 1));
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('Model returned JSON that is not an object.');
+  return parsed.data;
+}
+
+/**
+ * Builds a non-crashing fallback StepEvaluationResult when model output cannot be parsed
+ * into structured checklist JSON, preserving the raw extracted text for display.
+ */
+export function createRawTextFallbackResult(
+  rawText: string,
+  checklist: ChecklistItemState[],
+  engineLabel: string,
+  backend: InferenceBackend,
+  latencyMs: number
+): StepEvaluationResult {
+  const remaining = checklist.filter((c) => !c.completed);
+  const fallbackNext = remaining[0]?.label || 'All checklist items complete — ready to export!';
+  const cleanedRaw = String(rawText || '').trim();
+
+  return {
+    detected_item: 'Unstructured Text Output',
+    checklist_item_id: null,
+    already_completed: false,
+    extracted_data: {},
+    red_flags: [],
+    spoken_feedback:
+      'Extracted raw text output, but structured checklist fields could not be parsed. Review the raw text below.',
+    next_recommended_item: fallbackNext,
+    engine: engineLabel,
+    backend,
+    latencyMs: Math.max(0, Math.round(latencyMs)),
+    raw_text: cleanedRaw || '(Model returned empty text)',
+    parse_fallback: true,
+  };
+}
+
+const STRUCTURED_STEP_KEYS = [
+  'detected_item',
+  'checklist_item_id',
+  'extracted_data',
+  'red_flags',
+  'spoken_feedback',
+  'next_recommended_item',
+];
+
+const TEXT_WRAPPER_KEYS = ['text', 'response', 'output', 'content', 'raw', 'message'];
+
+/**
+ * Parses and normalizes either raw model text or a remote response payload into a
+ * StepEvaluationResult. Never throws on malformed JSON — falls back cleanly to a
+ * raw-text result card when parsing fails.
+ */
+export function parseAndNormalizeStepResponse(
+  rawResponse: string | Record<string, unknown>,
+  checklist: ChecklistItemState[],
+  engineLabel: string,
+  backend: InferenceBackend,
+  latencyMs: number
+): StepEvaluationResult {
+  if (typeof rawResponse === 'string') {
+    const parsed = parseModelJson(rawResponse);
+    if (parsed.ok) {
+      return normalizeStepResult(parsed.data, checklist, engineLabel, backend, latencyMs);
+    }
+    return createRawTextFallbackResult(parsed.rawText, checklist, engineLabel, backend, latencyMs);
   }
-  return parsed as Record<string, unknown>;
+
+  const hasStructuredKey = STRUCTURED_STEP_KEYS.some((key) => key in rawResponse);
+  if (hasStructuredKey) {
+    return normalizeStepResult(rawResponse, checklist, engineLabel, backend, latencyMs);
+  }
+
+  for (const key of TEXT_WRAPPER_KEYS) {
+    const inner = rawResponse[key];
+    if (typeof inner === 'string' && inner.trim()) {
+      const parsedInner = parseModelJson(inner);
+      if (parsedInner.ok) {
+        return normalizeStepResult(parsedInner.data, checklist, engineLabel, backend, latencyMs);
+      }
+      return createRawTextFallbackResult(
+        parsedInner.rawText,
+        checklist,
+        engineLabel,
+        backend,
+        latencyMs
+      );
+    }
+  }
+
+  if (Object.keys(rawResponse).length > 0) {
+    return normalizeStepResult(rawResponse, checklist, engineLabel, backend, latencyMs);
+  }
+
+  return createRawTextFallbackResult(
+    JSON.stringify(rawResponse, null, 2),
+    checklist,
+    engineLabel,
+    backend,
+    latencyMs
+  );
 }
 
 /**

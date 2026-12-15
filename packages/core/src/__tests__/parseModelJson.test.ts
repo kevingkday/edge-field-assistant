@@ -1,0 +1,190 @@
+import { describe, expect, it } from 'vitest';
+import {
+  createChecklistFromSchema,
+  parseAndNormalizeStepResponse,
+  parseModelJson,
+  type FieldAppSchema,
+} from '../index.js';
+
+describe('parseModelJson', () => {
+  it('parses clean valid JSON without flagging repair', () => {
+    const raw = '{"detected_item":"Main Panel","checklist_item_id":"electrical_panel"}';
+    const result = parseModelJson(raw);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.repaired).toBe(false);
+      expect(result.data).toEqual({
+        detected_item: 'Main Panel',
+        checklist_item_id: 'electrical_panel',
+      });
+    }
+  });
+
+  it('repairs accidental double braces ({{ "field": "val" }})', () => {
+    const raw = '{{ "field": "val" }}';
+    const result = parseModelJson(raw);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.repaired).toBe(true);
+      expect(result.data).toEqual({ field: 'val' });
+    }
+  });
+
+  it('repairs nested double braces with inner objects', () => {
+    const raw = '{{ "detected_item": "Panel", "extracted_data": { "amps": "200A" } }}';
+    const result = parseModelJson(raw);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data).toEqual({
+        detected_item: 'Panel',
+        extracted_data: { amps: '200A' },
+      });
+    }
+  });
+
+  it('repairs unquoted keys and single-quoted values ({name: \'Sarah\'})', () => {
+    const raw = "{name: 'Sarah', role: 'Inspector', active: True, notes: 'Sarah\\'s badge'}";
+    const result = parseModelJson(raw);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.repaired).toBe(true);
+      expect(result.data).toEqual({
+        name: 'Sarah',
+        role: 'Inspector',
+        active: true,
+        notes: "Sarah's badge",
+      });
+    }
+  });
+
+  it('strips markdown fences, leading/trailing prose, and trailing commas', () => {
+    const raw = [
+      'Here is the extracted inspection data:',
+      '```json',
+      '{',
+      '  "detected_item": "Fire Sprinkler Riser",',
+      '  "checklist_item_id": "fire_protection",',
+      '  "red_flags": ["Expired tag",],',
+      '}',
+      '```',
+      'Let me know if you need anything else.',
+    ].join('\n');
+
+    const result = parseModelJson(raw);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data).toEqual({
+        detected_item: 'Fire Sprinkler Riser',
+        checklist_item_id: 'fire_protection',
+        red_flags: ['Expired tag'],
+      });
+    }
+  });
+
+  it('salvages truncated JSON with missing closing braces', () => {
+    const raw =
+      '```json\n{"detected_item": "Main Electrical Panel", "checklist_item_id": "electrical_panel", "extracted_data": {"electrical_service": "200A Siemens"';
+    const result = parseModelJson(raw);
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.repaired).toBe(true);
+      expect(result.data).toEqual({
+        detected_item: 'Main Electrical Panel',
+        checklist_item_id: 'electrical_panel',
+        extracted_data: { electrical_service: '200A Siemens' },
+      });
+    }
+  });
+
+  it('salvages truncated JSON cut off mid-string or at dangling key/colon', () => {
+    const midString = '{"detected_item": "Panel", "spoken_feedback": "Captured 200A';
+    const res1 = parseModelJson(midString);
+    expect(res1.ok).toBe(true);
+    if (res1.ok) {
+      expect(res1.data.detected_item).toBe('Panel');
+      expect(res1.data.spoken_feedback).toBe('Captured 200A');
+    }
+
+    const danglingColon = '{"detected_item": "Panel", "extracted_data":';
+    const res2 = parseModelJson(danglingColon);
+    expect(res2.ok).toBe(true);
+    if (res2.ok) {
+      expect(res2.data).toEqual({ detected_item: 'Panel' });
+    }
+
+    const danglingKey = '{"detected_item": "Panel", "next_rec';
+    const res3 = parseModelJson(danglingKey);
+    expect(res3.ok).toBe(true);
+    if (res3.ok) {
+      expect(res3.data).toEqual({ detected_item: 'Panel' });
+    }
+  });
+
+  it('returns ok: false with rawText without throwing on plain OCR text', () => {
+    const raw = 'SIEMENS 200A MAIN BREAKER\nCAT NO. P2040B1200\nSERIAL #88412';
+    const result = parseModelJson(raw);
+    expect(result.ok).toBe(false);
+    expect(result.rawText).toBe(raw);
+    if (!result.ok) {
+      expect(result.error).toBeTruthy();
+    }
+  });
+
+  it('produces a non-crashing raw-text fallback StepEvaluationResult when output is unparseable', () => {
+    const schema: FieldAppSchema = {
+      id: 'test-schema',
+      version: '1.0.0',
+      name: 'Test',
+      description: 'Test',
+      domain: 'test',
+      persona: 'inspector',
+      items: [
+        {
+          id: 'panel',
+          label: 'Electrical Panel',
+          category: 'Systems',
+          promptHint: 'Snap panel',
+        },
+      ],
+    };
+    const checklist = createChecklistFromSchema(schema);
+    const rawOcr = 'SIEMENS 200A MAIN BREAKER\nMODEL P2040B1200';
+    const result = parseAndNormalizeStepResponse(
+      rawOcr,
+      checklist,
+      'On-Device WebGPU',
+      'local_webgpu',
+      1234
+    );
+
+    expect(result.parse_fallback).toBe(true);
+    expect(result.raw_text).toBe(rawOcr);
+    expect(result.checklist_item_id).toBeNull();
+    expect(result.extracted_data).toEqual({});
+    expect(result.next_recommended_item).toBe('Electrical Panel');
+  });
+
+  it('repairs malformed JSON inside remote wrapper payloads', () => {
+    const checklist = [
+      {
+        id: 'panel',
+        label: 'Electrical Panel',
+        category: 'Systems',
+        promptHint: 'Snap panel',
+        completed: false,
+      },
+    ];
+    const result = parseAndNormalizeStepResponse(
+      { response: "```json\n{{ detected_item: '200A Panel', checklist_item_id: 'panel', extracted_data: { amps: '200A' } }}\n```" },
+      checklist,
+      'MicroNode',
+      'remote_vision',
+      500
+    );
+
+    expect(result.parse_fallback).toBeUndefined();
+    expect(result.detected_item).toBe('200A Panel');
+    expect(result.checklist_item_id).toBe('panel');
+    expect(result.extracted_data).toEqual({ amps: '200A' });
+  });
+});

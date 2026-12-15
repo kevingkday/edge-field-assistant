@@ -7,8 +7,7 @@
 import { Backend, Engine, loadLiteRtLm, type ContentPart } from '@litert-lm/core';
 import {
   buildStatelessTurnPrompt,
-  extractJsonObject,
-  normalizeStepResult,
+  parseAndNormalizeStepResponse,
 } from './checklistEngine.js';
 import { DEFAULT_MODEL_CONFIG } from './modelManager.js';
 import type { ChecklistItemState, FieldAppSchema } from './types.js';
@@ -182,10 +181,9 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
             : ''
       ).trim();
 
-      const parsed = extractJsonObject(responseText);
       const latencyMs = performance.now() - startedAt;
-      const result = normalizeStepResult(
-        parsed,
+      const result = parseAndNormalizeStepResponse(
+        responseText,
         payload.checklist,
         'On-Device WebGPU (Gemma 4 E2B OPFS)',
         'local_webgpu',

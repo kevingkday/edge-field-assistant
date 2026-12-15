@@ -19,7 +19,7 @@ import {
 } from '@edge-field-assistant/core';
 import { DesktopStudio } from './components/DesktopStudio';
 import { FeedbackDrawer } from './components/FeedbackDrawer';
-import { FieldCaptureUI } from './components/FieldCaptureUI';
+import { FieldCaptureUI, type EvaluateStepOptions } from './components/FieldCaptureUI';
 import { MicroNodeUpgradeModal } from './components/MicroNodeUpgradeModal';
 import { ModeSwitcher } from './components/ModeSwitcher';
 import { QuickChecklistWizard } from './components/QuickChecklistWizard';
@@ -433,13 +433,15 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
 
   const handleImportModelFile = async (file: File) => {
     setDownloadingModel(true);
+    setDownloadStatusNote(null);
     setDownloadProgress({ percent: 0, receivedBytes: 0, totalBytes: file.size });
     try {
       await importModelFileToOpfs(file, (prog) => setDownloadProgress(prog), activeModelConfig);
       const cap = await detectDeviceCapability(activeModelConfig, { forceLocalWebGpu });
       setCapability(cap);
+      setDownloadStatusNote(null);
     } catch (err) {
-      alert(err instanceof Error ? err.message : 'Model import failed');
+      setDownloadStatusNote(err instanceof Error ? err.message : 'Model import failed');
     } finally {
       setDownloadingModel(false);
     }
@@ -474,7 +476,8 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
     frameBlob: Blob | null,
     transcript: string,
     overrideSchema?: FieldAppSchema,
-    overrideChecklist?: ChecklistItemState[]
+    overrideChecklist?: ChecklistItemState[],
+    options?: EvaluateStepOptions
   ): Promise<StepEvaluationResult> => {
     if (!routerRef.current) {
       throw new Error('Inference router is not initialized.');
@@ -482,22 +485,33 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
     routerRef.current.setRemoteEndpoint(remoteEndpointUrl.trim() || undefined);
     setAnalyzingStep(true);
     try {
+      options?.onPhaseChange?.('inferring');
       const result = await routerRef.current.evaluateStep({
         schema: overrideSchema || activeSchema,
         checklist: overrideChecklist || checklist,
         transcript,
         imageBlob: frameBlob,
+        signal: options?.signal,
       });
 
+      if (options?.signal?.aborted) {
+        const abortErr = new Error('Step evaluation cancelled.');
+        abortErr.name = 'AbortError';
+        throw abortErr;
+      }
+
+      options?.onPhaseChange?.('updating');
       setLastResult(result);
       setStepCount((c) => c + 1);
 
       if (!overrideSchema) {
-        speakFeedback(result.spoken_feedback, result.already_completed);
-        const merged = mergeStepIntoChecklistState(checklist, extractedData, flags, result);
-        setChecklist(merged.checklist);
-        setExtractedData(merged.extractedData);
-        setFlags(merged.flags);
+        if (!result.parse_fallback) {
+          speakFeedback(result.spoken_feedback, result.already_completed);
+          const merged = mergeStepIntoChecklistState(checklist, extractedData, flags, result);
+          setChecklist(merged.checklist);
+          setExtractedData(merged.extractedData);
+          setFlags(merged.flags);
+        }
 
         if (frameBlob) {
           setPhotos((prev) => [
@@ -515,11 +529,6 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
       }
 
       return result;
-    } catch (err) {
-      if (!overrideSchema) {
-        alert(err instanceof Error ? err.message : 'Step evaluation failed');
-      }
-      throw err;
     } finally {
       setAnalyzingStep(false);
     }
@@ -775,7 +784,9 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
               onDownloadModel={handleDownloadModel}
               onImportModelFile={handleImportModelFile}
               onDeleteModel={handleDeleteOpfsModel}
-              onEvaluateStep={(blob, txt) => handleEvaluateStep(blob, txt).then(() => undefined)}
+              onEvaluateStep={(blob, txt, opts) =>
+                handleEvaluateStep(blob, txt, undefined, undefined, opts).then(() => undefined)
+              }
               onResetSession={() => handleSchemaSelect(activeSchema.id)}
               onExportSession={handleExportSession}
               hasRemoteEndpoint={Boolean(remoteEndpointUrl.trim())}

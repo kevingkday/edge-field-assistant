@@ -1,11 +1,22 @@
-import { normalizeStepResult } from './checklistEngine.js';
+import { parseAndNormalizeStepResponse } from './checklistEngine.js';
 import { DEFAULT_MODEL_CONFIG, detectDeviceCapability } from './modelManager.js';
+import { parseModelJson } from './parseModelJson.js';
 import type {
   DeviceCapability,
   ModelConfig,
   StepEvaluationInput,
   StepEvaluationResult,
 } from './types.js';
+
+function createAbortError(message = 'Step evaluation cancelled.'): Error {
+  const err = new Error(message);
+  err.name = 'AbortError';
+  return err;
+}
+
+function isAbortError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && (err as { name?: string }).name === 'AbortError');
+}
 
 export interface FallbackRouterOptions {
   /** Base path where self-hosted @litert-lm/core WASM assets are served. Defaults to '/wasm/'. */
@@ -113,14 +124,50 @@ export class FieldAssistantRouter {
   private postToWorker<T>(
     type: 'warmup' | 'evaluate_step',
     payload: Record<string, unknown>,
-    transferables: Transferable[] = []
+    transferables: Transferable[] = [],
+    signal?: AbortSignal
   ): Promise<T> {
+    if (signal?.aborted) {
+      return Promise.reject(createAbortError());
+    }
     const worker = this.ensureWorker();
     const requestId = ++this.requestIdSeq;
     return new Promise<T>((resolve, reject) => {
+      const cleanupAbort = () => {
+        if (signal) {
+          signal.removeEventListener('abort', onAbort);
+        }
+      };
+
+      const onAbort = () => {
+        if (!this.pending.has(requestId)) return;
+        this.pending.delete(requestId);
+        cleanupAbort();
+        // Terminate the worker so a long-running WebGPU turn does not block subsequent captures
+        if (this.worker === worker) {
+          this.worker.terminate();
+          this.worker = null;
+          for (const [, entry] of this.pending) {
+            entry.reject(createAbortError());
+          }
+          this.pending.clear();
+        }
+        reject(createAbortError());
+      };
+
+      if (signal) {
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+
       this.pending.set(requestId, {
-        resolve: resolve as (v: unknown) => void,
-        reject,
+        resolve: (v: unknown) => {
+          cleanupAbort();
+          resolve(v as T);
+        },
+        reject: (err: Error) => {
+          cleanupAbort();
+          reject(err);
+        },
       });
       worker.postMessage({ requestId, type, payload }, transferables);
     });
@@ -134,11 +181,21 @@ export class FieldAssistantRouter {
   }
 
   async evaluateStep(input: StepEvaluationInput): Promise<StepEvaluationResult> {
+    if (input.signal?.aborted) {
+      throw createAbortError();
+    }
+
     const capability = await this.getCapability();
+    if (input.signal?.aborted) {
+      throw createAbortError();
+    }
 
     if (capability.state === 'opfs_cached') {
       try {
         const imageBuffer = input.imageBlob ? await input.imageBlob.arrayBuffer() : null;
+        if (input.signal?.aborted) {
+          throw createAbortError();
+        }
         return await this.postToWorker<StepEvaluationResult>(
           'evaluate_step',
           {
@@ -149,9 +206,13 @@ export class FieldAssistantRouter {
             transcript: input.transcript,
             imageBuffer,
           },
-          imageBuffer ? [imageBuffer] : []
+          imageBuffer ? [imageBuffer] : [],
+          input.signal
         );
       } catch (localErr) {
+        if (input.signal?.aborted || isAbortError(localErr)) {
+          throw localErr;
+        }
         if (this.remoteEndpointUrl && (typeof navigator === 'undefined' || navigator.onLine)) {
           return this.evaluateRemote(input);
         }
@@ -174,6 +235,9 @@ export class FieldAssistantRouter {
     if (!this.remoteEndpointUrl) {
       throw new Error('Remote vision endpoint is not configured.');
     }
+    if (input.signal?.aborted) {
+      throw createAbortError();
+    }
 
     const startedAt = performance.now();
     const formData = new FormData();
@@ -188,19 +252,35 @@ export class FieldAssistantRouter {
       method: 'POST',
       headers: this.remoteHeaders,
       body: formData,
+      signal: input.signal,
     });
 
     if (!resp.ok) {
       throw new Error(`Remote vision endpoint returned HTTP ${resp.status}`);
     }
 
-    const raw = (await resp.json()) as Record<string, unknown>;
+    const bodyText = await resp.text();
     const latencyMs = performance.now() - startedAt;
+    const parsedBody = parseModelJson(bodyText);
 
-    return normalizeStepResult(
-      raw,
+    if (parsedBody.ok) {
+      const engineLabel =
+        typeof parsedBody.data.engine === 'string' && parsedBody.data.engine.trim()
+          ? parsedBody.data.engine.trim()
+          : 'Remote Vision Endpoint';
+      return parseAndNormalizeStepResponse(
+        parsedBody.data,
+        input.checklist,
+        engineLabel,
+        'remote_vision',
+        latencyMs
+      );
+    }
+
+    return parseAndNormalizeStepResponse(
+      bodyText,
       input.checklist,
-      typeof raw.engine === 'string' ? raw.engine : 'Remote Vision Endpoint',
+      'Remote Vision Endpoint',
       'remote_vision',
       latencyMs
     );
