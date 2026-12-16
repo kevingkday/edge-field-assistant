@@ -158,9 +158,18 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const userCancelledRef = useRef(false);
   const previewUrlRef = useRef<string | null>(null);
+  const resultCardRef = useRef<HTMLDivElement | null>(null);
 
   const isBusy = analyzingStep || capturePhase !== 'idle';
+
+  // Auto-scroll the AI result card into view on mobile so output is never missed below the fold
+  useEffect(() => {
+    if (lastResult && resultCardRef.current) {
+      resultCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }, [lastResult]);
 
   // Keep a ref to latest preview URL for safe cleanup on unmount
   useEffect(() => {
@@ -229,6 +238,7 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
   };
 
   const handleCancelCapture = () => {
+    userCancelledRef.current = true;
     abortControllerRef.current?.abort();
     abortControllerRef.current = null;
     setCapturePhase('idle');
@@ -305,6 +315,7 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
 
   const processCapturedFile = async (file: File, noteAtCapture: string) => {
     dismissError();
+    userCancelledRef.current = false;
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
@@ -320,7 +331,7 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
       setPreviewBlob(downscaled);
       await runEvaluationPipeline(downscaled, noteAtCapture, controller, true);
     } catch (err) {
-      if (controller.signal.aborted || isAbortError(err)) {
+      if (userCancelledRef.current && (controller.signal.aborted || isAbortError(err))) {
         return;
       }
       const msg = err instanceof Error ? err.message : 'Photo processing failed';
@@ -342,12 +353,13 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
 
   const retryBlobEvaluation = async (blob: Blob | null, note: string) => {
     dismissError();
+    userCancelledRef.current = false;
     const controller = new AbortController();
     abortControllerRef.current = controller;
     try {
       await runEvaluationPipeline(blob, note, controller, true);
     } catch (err) {
-      if (controller.signal.aborted || isAbortError(err)) {
+      if (userCancelledRef.current && (controller.signal.aborted || isAbortError(err))) {
         return;
       }
       const msg = err instanceof Error ? err.message : 'Step evaluation failed';
@@ -379,6 +391,7 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
 
   const handleTrySamplePhoto = async () => {
     dismissError();
+    userCancelledRef.current = false;
     const controller = new AbortController();
     abortControllerRef.current = controller;
     setCapturePhase('resizing');
@@ -401,7 +414,7 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
         await runEvaluationPipeline(blob, nextTranscript, controller, true);
       }
     } catch (err) {
-      if (controller.signal.aborted || isAbortError(err)) {
+      if (userCancelledRef.current && (controller.signal.aborted || isAbortError(err))) {
         return;
       }
       const msg = err instanceof Error ? err.message : 'Sample photo evaluation failed';
@@ -828,99 +841,102 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
           </div>
 
           {/* Live AI Feedback Banner or Raw-Text Fallback Card */}
-          {lastResult &&
-            (lastResult.parse_fallback ? (
-              <div
-                className="card"
-                style={{
-                  borderColor: 'rgba(245, 158, 11, 0.45)',
-                  background: 'rgba(245, 158, 11, 0.08)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
+          {lastResult && (
+            <div ref={resultCardRef}>
+              {lastResult.parse_fallback ? (
                 <div
+                  className="card"
                   style={{
+                    borderColor: 'rgba(245, 158, 11, 0.45)',
+                    background: 'rgba(245, 158, 11, 0.08)',
                     display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
+                    flexDirection: 'column',
                     gap: 8,
                   }}
                 >
-                  <strong
+                  <div
                     style={{
-                      fontSize: 13,
                       display: 'flex',
+                      justifyContent: 'space-between',
                       alignItems: 'center',
-                      gap: 6,
-                      color: '#fbbf24',
+                      gap: 8,
                     }}
                   >
-                    <FileText size={14} /> Raw Extracted Text (Unstructured)
-                  </strong>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {lastResult.engine} · {lastResult.latencyMs} ms
-                  </span>
+                    <strong
+                      style={{
+                        fontSize: 13,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                        color: '#fbbf24',
+                      }}
+                    >
+                      <FileText size={14} /> Raw Extracted Text (Unstructured)
+                    </strong>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      {lastResult.engine} · {lastResult.latencyMs} ms
+                    </span>
+                  </div>
+                  <p style={{ margin: 0, fontSize: 12, color: 'var(--text-muted)' }}>
+                    Model output could not be mapped directly to checklist JSON fields. The raw
+                    extracted text is preserved below:
+                  </p>
+                  <pre
+                    style={{
+                      margin: 0,
+                      padding: '10px 12px',
+                      borderRadius: 8,
+                      background: 'rgba(6, 10, 18, 0.7)',
+                      border: '1px solid var(--border)',
+                      color: 'var(--text)',
+                      fontSize: 12,
+                      lineHeight: 1.5,
+                      whiteSpace: 'pre-wrap',
+                      wordBreak: 'break-word',
+                      maxHeight: 220,
+                      overflowY: 'auto',
+                    }}
+                  >
+                    {lastResult.raw_text || lastResult.spoken_feedback}
+                  </pre>
                 </div>
-                <p style={{ margin: 0, fontSize: 12, color: 'var(--text-muted)' }}>
-                  Model output could not be mapped directly to checklist JSON fields. The raw
-                  extracted text is preserved below:
-                </p>
-                <pre
-                  style={{
-                    margin: 0,
-                    padding: '10px 12px',
-                    borderRadius: 8,
-                    background: 'rgba(6, 10, 18, 0.7)',
-                    border: '1px solid var(--border)',
-                    color: 'var(--text)',
-                    fontSize: 12,
-                    lineHeight: 1.5,
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                    maxHeight: 220,
-                    overflowY: 'auto',
-                  }}
-                >
-                  {lastResult.raw_text || lastResult.spoken_feedback}
-                </pre>
-              </div>
-            ) : (
-              <div
-                className="card"
-                style={{
-                  borderColor: lastResult.already_completed
-                    ? 'rgba(245, 158, 11, 0.5)'
-                    : 'rgba(16, 185, 129, 0.45)',
-                  background: lastResult.already_completed
-                    ? 'rgba(245, 158, 11, 0.08)'
-                    : 'rgba(16, 185, 129, 0.07)',
-                }}
-              >
+              ) : (
                 <div
+                  className="card"
                   style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    marginBottom: 6,
+                    borderColor: lastResult.already_completed
+                      ? 'rgba(245, 158, 11, 0.5)'
+                      : 'rgba(16, 185, 129, 0.45)',
+                    background: lastResult.already_completed
+                      ? 'rgba(245, 158, 11, 0.08)'
+                      : 'rgba(16, 185, 129, 0.07)',
                   }}
                 >
-                  <strong style={{ fontSize: 13 }}>
-                    {lastResult.already_completed
-                      ? 'Already Captured'
-                      : `Detected: ${lastResult.detected_item}`}
-                  </strong>
-                  <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                    {lastResult.engine} · {lastResult.latencyMs} ms
-                  </span>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 6,
+                    }}
+                  >
+                    <strong style={{ fontSize: 13 }}>
+                      {lastResult.already_completed
+                        ? 'Already Captured'
+                        : `Detected: ${lastResult.detected_item}`}
+                    </strong>
+                    <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                      {lastResult.engine} · {lastResult.latencyMs} ms
+                    </span>
+                  </div>
+                  <p style={{ margin: '0 0 8px 0', fontSize: 13 }}>{lastResult.spoken_feedback}</p>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Next recommended: <strong>{lastResult.next_recommended_item}</strong>
+                  </div>
                 </div>
-                <p style={{ margin: '0 0 8px 0', fontSize: 13 }}>{lastResult.spoken_feedback}</p>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  Next recommended: <strong>{lastResult.next_recommended_item}</strong>
-                </div>
-              </div>
-            ))}
+              )}
+            </div>
+          )}
 
           {/* Extracted Data & Flags */}
           {(Object.keys(extractedData).length > 0 || flags.length > 0) && (

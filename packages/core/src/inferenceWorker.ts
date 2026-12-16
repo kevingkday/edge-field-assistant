@@ -100,7 +100,6 @@ async function getOrCreateEngine(
       mainExecutorSettings: {
         maxNumTokens,
         maxNumImages: 1,
-        samplerBackend: Backend.CPU,
       },
     };
 
@@ -108,9 +107,8 @@ async function getOrCreateEngine(
       try {
         engineInstance = await Engine.create({
           ...baseSettings,
-          // 280 vision tokens matches Gemma 4's mid-resolution signature: sharp enough for
-          // receipts/OCR while keeping mobile WebGPU prefill fast and within FP16 limits.
-          maxVisionTokensPerImage: 280,
+          // 140 vision tokens balances crisp document/panel OCR with fast mobile WebGPU prefill.
+          maxVisionTokensPerImage: 140,
         });
       } catch (visionBudgetErr) {
         const budgetMsg =
@@ -176,35 +174,47 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         payload.maxNumTokens
       );
 
-      // Single-turn fresh conversation with deterministic CPU greedy sampling,
-      // thinking disabled, and a bounded output token budget so mobile WebGPU
-      // avoids high-temperature token drift and 60s runaway generations.
-      conversation = await engine.createConversation({
-        filterChannelContentFromKvCache: true,
-        preface: {
-          messages: [
-            {
-              role: 'system',
-              content:
-                'You are a precise field inspection and OCR JSON extraction engine. Always respond in English with ONLY a single valid JSON object matching the requested schema. Do not output markdown fences, commentary, or bounding-box tags.',
+      // Single-turn fresh conversation with deterministic on-GPU greedy sampling,
+      // thinking disabled, and a tight 320-token output cap so mobile WebGPU stays
+      // fast (avoiding per-token GPU->CPU logit readback) and avoids token drift.
+      const preface = {
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are a precise field inspection and OCR JSON extraction engine. Always respond in English with ONLY a single valid JSON object matching the requested schema. Do not output markdown fences, commentary, or bounding-box tags.',
+          },
+        ],
+        extra_context: {
+          enable_thinking: false,
+        },
+      };
+
+      try {
+        conversation = await engine.createConversation({
+          filterChannelContentFromKvCache: true,
+          preface,
+          sessionConfig: {
+            visionModalityEnabled: true,
+            maxOutputTokens: 320,
+            samplerParams: {
+              type: SamplerType.GREEDY,
+              temperature: 0,
+              k: 1,
+              p: 1,
             },
-          ],
-          extra_context: {
-            enable_thinking: false,
           },
-        },
-        sessionConfig: {
-          visionModalityEnabled: true,
-          maxOutputTokens: 768,
-          samplerBackend: Backend.CPU,
-          samplerParams: {
-            type: SamplerType.GREEDY,
-            temperature: 0,
-            k: 1,
-            p: 1,
+        });
+      } catch {
+        conversation = await engine.createConversation({
+          filterChannelContentFromKvCache: true,
+          preface,
+          sessionConfig: {
+            visionModalityEnabled: true,
+            maxOutputTokens: 320,
           },
-        },
-      });
+        });
+      }
       const contentParts: ContentPart[] = [];
       if (payload.imageBuffer) {
         contentParts.push({ type: 'image', data: new Uint8Array(payload.imageBuffer) });
