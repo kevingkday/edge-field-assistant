@@ -155,6 +155,7 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
   const [elapsedMs, setElapsedMs] = useState(0);
   const [captureError, setCaptureError] = useState<CaptureErrorState | null>(null);
   const [showErrorDetails, setShowErrorDetails] = useState(false);
+  const [showRawOutput, setShowRawOutput] = useState(false);
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -166,6 +167,7 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
 
   // Auto-scroll the AI result card into view on mobile so output is never missed below the fold
   useEffect(() => {
+    setShowRawOutput(false);
     if (lastResult && resultCardRef.current) {
       resultCardRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
@@ -930,9 +932,50 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
                     </span>
                   </div>
                   <p style={{ margin: '0 0 8px 0', fontSize: 13 }}>{lastResult.spoken_feedback}</p>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Next recommended: <strong>{lastResult.next_recommended_item}</strong>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      Next recommended: <strong>{lastResult.next_recommended_item}</strong>
+                    </div>
+                    {lastResult.raw_text && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost"
+                        style={{ padding: '3px 8px', fontSize: 11 }}
+                        onClick={() => setShowRawOutput((v) => !v)}
+                      >
+                        {showRawOutput ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                        Raw Output
+                      </button>
+                    )}
                   </div>
+                  {showRawOutput && lastResult.raw_text && (
+                    <pre
+                      style={{
+                        margin: '8px 0 0 0',
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: 'rgba(6, 10, 18, 0.7)',
+                        border: '1px solid var(--border)',
+                        color: 'var(--text)',
+                        fontSize: 11,
+                        lineHeight: 1.45,
+                        whiteSpace: 'pre-wrap',
+                        wordBreak: 'break-word',
+                        maxHeight: 180,
+                        overflowY: 'auto',
+                      }}
+                    >
+                      {lastResult.raw_text}
+                    </pre>
+                  )}
                 </div>
               )}
             </div>

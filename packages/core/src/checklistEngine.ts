@@ -131,10 +131,26 @@ export function parseAndNormalizeStepResponse(
   if (typeof rawResponse === 'string') {
     const parsed = parseModelJson(rawResponse);
     if (parsed.ok && Object.keys(parsed.data).length > 0) {
-      return {
-        ...normalizeStepResult(parsed.data, checklist, engineLabel, backend, latencyMs),
-        raw_text: parsed.rawText,
-      };
+      const normalized = normalizeStepResult(
+        parsed.data,
+        checklist,
+        engineLabel,
+        backend,
+        latencyMs
+      );
+      const hasMeaningfulContent =
+        Boolean(normalized.checklist_item_id) ||
+        Object.keys(normalized.extracted_data).length > 0 ||
+        normalized.red_flags.length > 0 ||
+        (typeof parsed.data.detected_item === 'string' && parsed.data.detected_item.trim().length > 0) ||
+        (typeof parsed.data.spoken_feedback === 'string' && parsed.data.spoken_feedback.trim().length > 0);
+
+      if (hasMeaningfulContent) {
+        return {
+          ...normalized,
+          raw_text: parsed.rawText,
+        };
+      }
     }
     return createRawTextFallbackResult(parsed.rawText, checklist, engineLabel, backend, latencyMs);
   }
@@ -174,6 +190,17 @@ export function parseAndNormalizeStepResponse(
   );
 }
 
+const RESERVED_STEP_KEYS = new Set([
+  'detected_item',
+  'checklist_item_id',
+  'already_completed',
+  'extracted_data',
+  'red_flags',
+  'spoken_feedback',
+  'next_recommended_item',
+  'engine',
+]);
+
 /**
  * Normalizes a raw parsed model object into a strictly typed StepEvaluationResult.
  */
@@ -184,10 +211,47 @@ export function normalizeStepResult(
   backend: InferenceBackend,
   latencyMs: number
 ): StepEvaluationResult {
-  const matchedId =
+  let extractedData: Record<string, unknown> =
+    parsed.extracted_data &&
+    typeof parsed.extracted_data === 'object' &&
+    !Array.isArray(parsed.extracted_data)
+      ? { ...(parsed.extracted_data as Record<string, unknown>) }
+      : {};
+
+  // If the model returned flat fields (e.g. {"name":"John","company":"Acme"})
+  // without wrapping them in extracted_data, hoist those non-reserved keys.
+  if (Object.keys(extractedData).length === 0) {
+    for (const [k, v] of Object.entries(parsed)) {
+      if (!RESERVED_STEP_KEYS.has(k) && v !== null && v !== undefined && v !== '') {
+        extractedData[k] = v;
+      }
+    }
+  }
+
+  let matchedId =
     typeof parsed.checklist_item_id === 'string' && parsed.checklist_item_id.trim()
       ? parsed.checklist_item_id.trim()
       : null;
+
+  // If checklist_item_id is missing or didn't match an item ID, infer it from extractKeys overlap
+  if (!matchedId || !checklist.some((c) => c.id === matchedId)) {
+    const extractedKeys = new Set(Object.keys(extractedData).map((k) => k.toLowerCase()));
+    if (extractedKeys.size > 0) {
+      let bestId: string | null = null;
+      let bestScore = 0;
+      for (const item of checklist) {
+        const itemKeys = (item.extractKeys || []).map((k) => k.toLowerCase());
+        const score = itemKeys.filter((k) => extractedKeys.has(k)).length;
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = item.id;
+        }
+      }
+      if (bestId) {
+        matchedId = bestId;
+      }
+    }
+  }
 
   const matchedItem = checklist.find((c) => c.id === matchedId);
   const alreadyDone = Boolean(parsed.already_completed || matchedItem?.completed);
@@ -198,13 +262,6 @@ export function normalizeStepResult(
     typeof parsed.detected_item === 'string' && parsed.detected_item.trim()
       ? parsed.detected_item.trim()
       : matchedItem?.label || 'Field Observation';
-
-  const extractedData =
-    parsed.extracted_data &&
-    typeof parsed.extracted_data === 'object' &&
-    !Array.isArray(parsed.extracted_data)
-      ? (parsed.extracted_data as Record<string, unknown>)
-      : {};
 
   const redFlags = Array.isArray(parsed.red_flags)
     ? parsed.red_flags.map((f) => String(f)).filter(Boolean)
