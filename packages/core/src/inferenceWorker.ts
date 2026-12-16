@@ -5,6 +5,7 @@
  * historical raw images in the LLM context window.
  */
 import {
+  ActivationDataType,
   Backend,
   Engine,
   SamplerType,
@@ -97,19 +98,47 @@ async function getOrCreateEngine(
     const fileHandle = await root.getFileHandle(modelFilename, { create: false });
     const modelFile = await fileHandle.getFile();
 
-    // On mobile WebGPU (Adreno/Mali), FP16 GPU vision encoders can overflow and
-    // corrupt image embeddings. Prefer exact FP32 CPU vision on mobile with
-    // automatic fallback to GPU vision if the bundle requires it.
-    const visionCandidates: Backend[] = isMobileBrowser()
-      ? [Backend.CPU, Backend.GPU]
-      : [Backend.GPU, Backend.CPU];
+    // On mobile WebGPU (Adreno/Mali/Tensor), FP16 GPU activations can overflow
+    // and corrupt tokens (e.g. `-10332035...` digit scrambling). Force FLOAT32
+    // activations on mobile via @litert-lm/core 0.20.1, with automatic fallback
+    // if the device rejects FP32 or a given vision backend.
+    const mobile = isMobileBrowser();
+    const candidates: Array<{
+      visionBackend: Backend;
+      activationDataType?: ActivationDataType;
+      visionActivationDataType?: ActivationDataType;
+    }> = mobile
+      ? [
+          {
+            visionBackend: Backend.GPU,
+            activationDataType: ActivationDataType.FLOAT32,
+            visionActivationDataType: ActivationDataType.FLOAT32,
+          },
+          {
+            visionBackend: Backend.CPU,
+            activationDataType: ActivationDataType.FLOAT32,
+          },
+          {
+            visionBackend: Backend.GPU,
+          },
+        ]
+      : [
+          { visionBackend: Backend.GPU },
+          { visionBackend: Backend.CPU },
+        ];
 
     let lastErr: unknown = null;
-    for (const visionBackend of visionCandidates) {
+    for (const candidate of candidates) {
       const baseSettings = {
         model: modelFile,
         backend: Backend.GPU,
-        visionBackend,
+        visionBackend: candidate.visionBackend,
+        ...(candidate.activationDataType !== undefined
+          ? { activationDataType: candidate.activationDataType }
+          : {}),
+        ...(candidate.visionActivationDataType !== undefined
+          ? { visionActivationDataType: candidate.visionActivationDataType }
+          : {}),
         mainExecutorSettings: {
           maxNumTokens,
           maxNumImages: 1,
