@@ -24,7 +24,8 @@ export function createChecklistFromSchema(schema: FieldAppSchema): ChecklistItem
 export function buildStatelessTurnPrompt(
   schema: FieldAppSchema,
   checklist: ChecklistItemState[],
-  transcript: string
+  transcript: string,
+  hasImage = true
 ): string {
   const compactChecklist = (checklist || []).map((item) => ({
     id: item.id,
@@ -38,23 +39,26 @@ export function buildStatelessTurnPrompt(
   const nextUncompleted =
     compactChecklist.find((c) => !c.completed)?.label || 'All items complete';
   const flagLabel = schema.flagLabel || 'Red Flags';
+  const noteText = transcript.trim();
+  const inputGuidance = hasImage
+    ? 'Analyze the attached photo and operator field note against the checklist.'
+    : 'No photo is attached. Extract structured data directly from the operator field note against the checklist.';
 
-  return `You are a ${schema.persona} for the "${schema.name}" workflow.
-Inspect ONLY the current image and field note against the current checklist JSON.
+  return `Role: ${schema.persona} for "${schema.name}".
+${inputGuidance}
 
-Current Checklist JSON:
+Checklist:
 ${JSON.stringify(compactChecklist)}
 
 Operator Field Note:
-"${transcript.trim() || 'No spoken note — analyze the image only.'}"
+"${noteText || 'No spoken note — analyze the attached photo.'}"
 
-Rules:
-1. Identify detected_item and match checklist_item_id from Current Checklist JSON (or null if none matches).
-2. If that checklist_item_id already has "completed": true, set "already_completed": true and set spoken_feedback to: "You already captured <item> — next up is ${nextUncompleted}."
-3. Extract concrete structured key-values in extracted_data (prefer the matched item's extractKeys/fieldSpecs; strictly use integers for integer fields and exact enumValues for enum fields).
-4. List any ${flagLabel.toLowerCase()}, hazards, blockers, or deficiencies in red_flags.
-5. Output ONLY valid JSON matching:
-{"detected_item":"string","checklist_item_id":"string|null","already_completed":false,"extracted_data":{},"red_flags":[],"spoken_feedback":"string","next_recommended_item":"string"}`;
+Return ONLY one raw JSON object starting with {"detected_item": and nothing else (no markdown, no analysis, no preamble).
+Use checklist_item_id from Checklist (or null if none matches). If that item already has completed=true, set already_completed=true and spoken_feedback to "You already captured <item> — next up is ${nextUncompleted}."
+Populate extracted_data using the matched item's extractKeys/fieldSpecs (integers for integer fields, exact enumValues for enum fields). List any ${flagLabel.toLowerCase()} in red_flags.
+
+Required JSON shape:
+{"detected_item":"string","checklist_item_id":"string|null","already_completed":false,"extracted_data":{},"red_flags":[],"spoken_feedback":"string","next_recommended_item":"${nextUncompleted}"}`;
 }
 
 /**

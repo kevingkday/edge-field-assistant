@@ -246,7 +246,8 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         text: buildStatelessTurnPrompt(
           payload.schema,
           payload.checklist,
-          payload.transcript || ''
+          payload.transcript || '',
+          Boolean(payload.imageBuffer)
         ),
       });
 
