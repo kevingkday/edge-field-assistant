@@ -126,8 +126,11 @@ export function parseAndNormalizeStepResponse(
 ): StepEvaluationResult {
   if (typeof rawResponse === 'string') {
     const parsed = parseModelJson(rawResponse);
-    if (parsed.ok) {
-      return normalizeStepResult(parsed.data, checklist, engineLabel, backend, latencyMs);
+    if (parsed.ok && Object.keys(parsed.data).length > 0) {
+      return {
+        ...normalizeStepResult(parsed.data, checklist, engineLabel, backend, latencyMs),
+        raw_text: parsed.rawText,
+      };
     }
     return createRawTextFallbackResult(parsed.rawText, checklist, engineLabel, backend, latencyMs);
   }

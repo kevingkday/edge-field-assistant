@@ -18,6 +18,10 @@ import {
 import { DEFAULT_MODEL_CONFIG } from './modelManager.js';
 import type { ChecklistItemState, FieldAppSchema } from './types.js';
 
+function isMobileBrowser(): boolean {
+  return typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+}
+
 interface WorkerRequest {
   requestId: number;
   type: 'warmup' | 'evaluate_step';
@@ -93,40 +97,55 @@ async function getOrCreateEngine(
     const fileHandle = await root.getFileHandle(modelFilename, { create: false });
     const modelFile = await fileHandle.getFile();
 
-    const baseSettings = {
-      model: modelFile,
-      backend: Backend.GPU,
-      visionBackend: Backend.GPU,
-      mainExecutorSettings: {
-        maxNumTokens,
-        maxNumImages: 1,
-      },
-    };
+    // On mobile WebGPU (Adreno/Mali), FP16 GPU vision encoders can overflow and
+    // corrupt image embeddings. Prefer exact FP32 CPU vision on mobile with
+    // automatic fallback to GPU vision if the bundle requires it.
+    const visionCandidates: Backend[] = isMobileBrowser()
+      ? [Backend.CPU, Backend.GPU]
+      : [Backend.GPU, Backend.CPU];
 
-    try {
+    let lastErr: unknown = null;
+    for (const visionBackend of visionCandidates) {
+      const baseSettings = {
+        model: modelFile,
+        backend: Backend.GPU,
+        visionBackend,
+        mainExecutorSettings: {
+          maxNumTokens,
+          maxNumImages: 1,
+        },
+      };
+
       try {
-        engineInstance = await Engine.create({
-          ...baseSettings,
-          // 140 vision tokens balances crisp document/panel OCR with fast mobile WebGPU prefill.
-          maxVisionTokensPerImage: 140,
-        });
-      } catch (visionBudgetErr) {
-        const budgetMsg =
-          visionBudgetErr instanceof Error ? visionBudgetErr.message : String(visionBudgetErr);
-        if (/vision.*token|signature/i.test(budgetMsg)) {
-          engineInstance = await Engine.create(baseSettings);
-        } else {
-          throw visionBudgetErr;
+        try {
+          engineInstance = await Engine.create({
+            ...baseSettings,
+            // 140 vision tokens balances crisp document/panel OCR with fast mobile prefill.
+            maxVisionTokensPerImage: 140,
+          });
+        } catch (visionBudgetErr) {
+          const budgetMsg =
+            visionBudgetErr instanceof Error ? visionBudgetErr.message : String(visionBudgetErr);
+          if (/vision.*token|signature/i.test(budgetMsg)) {
+            engineInstance = await Engine.create(baseSettings);
+          } else {
+            throw visionBudgetErr;
+          }
         }
+        break;
+      } catch (err) {
+        lastErr = err;
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+    }
+
+    if (!engineInstance) {
+      const msg = lastErr instanceof Error ? lastErr.message : String(lastErr);
       if (/vision|image|modality|signature|encoder/i.test(msg)) {
         throw new Error(
-          `Loaded model "${modelFilename}" lacks GPU vision support (${msg}). Clear the OPFS cache and download gemma-4-E2B-it-gpu.litertlm.`
+          `Loaded model "${modelFilename}" lacks vision support (${msg}). Clear the OPFS cache and download gemma-4-E2B-it-gpu.litertlm.`
         );
       }
-      throw err;
+      throw lastErr instanceof Error ? lastErr : new Error(msg);
     }
     return engineInstance;
   })();
@@ -174,9 +193,9 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         payload.maxNumTokens
       );
 
-      // Single-turn fresh conversation with deterministic on-GPU greedy sampling,
-      // thinking disabled, and a tight 320-token output cap so mobile WebGPU stays
-      // fast (avoiding per-token GPU->CPU logit readback) and avoids token drift.
+      // Single-turn fresh conversation with low-temperature TOP_P sampling (avoiding
+      // both pure greedy temperature=0 repetition loops and temperature=1.0 drift),
+      // thinking disabled, and a 320-token output cap.
       const preface = {
         messages: [
           {
@@ -198,10 +217,10 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
             visionModalityEnabled: true,
             maxOutputTokens: 320,
             samplerParams: {
-              type: SamplerType.GREEDY,
-              temperature: 0,
-              k: 1,
-              p: 1,
+              type: SamplerType.TOP_P,
+              temperature: 0.2,
+              k: 40,
+              p: 0.9,
             },
           },
         });

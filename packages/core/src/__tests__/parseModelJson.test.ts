@@ -187,4 +187,26 @@ describe('parseModelJson', () => {
     expect(result.checklist_item_id).toBe('panel');
     expect(result.extracted_data).toEqual({ amps: '200A' });
   });
+
+  it('falls back to raw text card when model returns an empty JSON object {}', () => {
+    const checklist = [
+      {
+        id: 'panel',
+        label: 'Electrical Panel',
+        category: 'Systems',
+        promptHint: 'Snap panel',
+        completed: false,
+      },
+    ];
+    const result = parseAndNormalizeStepResponse(
+      '{}',
+      checklist,
+      'On-Device WebGPU',
+      'local_webgpu',
+      900
+    );
+
+    expect(result.parse_fallback).toBe(true);
+    expect(result.raw_text).toBe('{}');
+  });
 });
