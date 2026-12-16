@@ -1,4 +1,4 @@
-const CACHE_NAME = 'edge-field-assistant-v5';
+const CACHE_NAME = 'edge-field-assistant-v6';
 const BG_FETCH_PREFIX = 'twinrover-model::';
 const PRECACHE_URLS = [
   '/',

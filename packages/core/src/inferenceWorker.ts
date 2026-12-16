@@ -113,6 +113,9 @@ async function getOrCreateEngine(
         mainExecutorSettings: {
           maxNumTokens,
           maxNumImages: 1,
+          backendConfig: {
+            max_top_k: 40,
+          },
         },
       };
 
