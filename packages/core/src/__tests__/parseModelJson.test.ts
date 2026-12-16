@@ -269,4 +269,47 @@ describe('parseModelJson', () => {
       phone: '555-555-5555',
     });
   });
+
+  it('hoists nested checklist-matching object from noisy multi-key mobile WebGPU output', () => {
+    const checklist = [
+      {
+        id: 'business_card_ocr',
+        label: 'Business Card OCR & Spoken Lead Notes',
+        category: 'Contact Capture',
+        promptHint: 'Capture contact info',
+        extractKeys: ['name', 'company', 'email', 'phone', 'notes'],
+        completed: false,
+      },
+    ];
+    const noisyRaw = JSON.stringify({
+      '-1': '1.1.1.1',
+      '1.1.1.1': {
+        name: 'John Smith',
+        company: 'Acme Solar',
+        email: 'john@acme.com',
+        phone: '555-555-5555',
+        notes: '',
+      },
+      '2.2.2.2': { point_of_contact: 'N/A' },
+      '3.3.3.3': { '-3.3.3.3': { '-3.3.3.3': 'N/A' }, '3.3.3.3': 'N/A' },
+    });
+
+    const result = parseAndNormalizeStepResponse(
+      noisyRaw,
+      checklist,
+      'On-Device WebGPU',
+      'local_webgpu',
+      47592
+    );
+
+    expect(result.parse_fallback).toBeUndefined();
+    expect(result.checklist_item_id).toBe('business_card_ocr');
+    expect(result.detected_item).toBe('Business Card OCR & Spoken Lead Notes');
+    expect(result.extracted_data).toEqual({
+      name: 'John Smith',
+      company: 'Acme Solar',
+      email: 'john@acme.com',
+      phone: '555-555-5555',
+    });
+  });
 });

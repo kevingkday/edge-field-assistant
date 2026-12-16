@@ -240,15 +240,42 @@ export function normalizeStepResult(
     parsed = parsed[outerKeys[0]] as Record<string, unknown>;
   }
 
+  const isMeaningfulValue = (v: unknown): boolean => {
+    if (v === null || v === undefined) return false;
+    if (typeof v === 'string') {
+      const t = v.trim();
+      return t.length > 0 && !/^(n\/a|none|null|unknown)$/i.test(t);
+    }
+    return true;
+  };
+
   const normalizeKeyMap = (obj: Record<string, unknown>): Record<string, unknown> => {
     const cleaned: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(obj)) {
       const trimmedKey = k.trim();
-      if (trimmedKey && v !== null && v !== undefined && v !== '') {
+      if (trimmedKey && isMeaningfulValue(v)) {
         cleaned[trimmedKey] = v;
       }
     }
     return cleaned;
+  };
+
+  const scoreAgainstChecklist = (
+    data: Record<string, unknown>
+  ): { itemId: string | null; score: number } => {
+    const keys = new Set(Object.keys(data).map((k) => k.toLowerCase()));
+    if (keys.size === 0) return { itemId: null, score: 0 };
+    let bestId: string | null = null;
+    let bestScore = 0;
+    for (const item of checklist) {
+      const itemKeys = (item.extractKeys || []).map((k) => k.toLowerCase());
+      const score = itemKeys.filter((k) => keys.has(k)).length;
+      if (score > bestScore) {
+        bestScore = score;
+        bestId = item.id;
+      }
+    }
+    return { itemId: bestId, score: bestScore };
   };
 
   let extractedData: Record<string, unknown> =
@@ -263,7 +290,7 @@ export function normalizeStepResult(
   if (Object.keys(extractedData).length === 0) {
     for (const [k, v] of Object.entries(parsed)) {
       const trimmedKey = k.trim();
-      if (trimmedKey && !RESERVED_STEP_KEYS.has(trimmedKey) && v !== null && v !== undefined && v !== '') {
+      if (trimmedKey && !RESERVED_STEP_KEYS.has(trimmedKey) && isMeaningfulValue(v)) {
         extractedData[trimmedKey] = v;
       }
     }
@@ -274,23 +301,45 @@ export function normalizeStepResult(
       ? parsed.checklist_item_id.trim()
       : null;
 
-  // If checklist_item_id is missing or didn't match an item ID, infer it from extractKeys overlap
-  if (!matchedId || !checklist.some((c) => c.id === matchedId)) {
-    const extractedKeys = new Set(Object.keys(extractedData).map((k) => k.toLowerCase()));
-    if (extractedKeys.size > 0) {
-      let bestId: string | null = null;
-      let bestScore = 0;
-      for (const item of checklist) {
-        const itemKeys = (item.extractKeys || []).map((k) => k.toLowerCase());
-        const score = itemKeys.filter((k) => extractedKeys.has(k)).length;
-        if (score > bestScore) {
-          bestScore = score;
-          bestId = item.id;
+  // If top-level keys didn't match any checklist extractKeys, scan nested objects
+  // (e.g. mobile WebGPU outputs like `{"1.1.1.1": {"name": "John", ...}, "2.2.2.2": ...}`)
+  // and hoist the nested object with the strongest extractKeys match.
+  const topMatch = scoreAgainstChecklist(extractedData);
+  if (topMatch.score === 0) {
+    let bestNestedData: Record<string, unknown> | null = null;
+    let bestNestedId: string | null = null;
+    let bestNestedScore = 0;
+
+    const inspectNested = (obj: Record<string, unknown>, depth: number) => {
+      if (depth > 2) return;
+      for (const val of Object.values(obj)) {
+        if (val && typeof val === 'object' && !Array.isArray(val)) {
+          const cleanedNested = normalizeKeyMap(val as Record<string, unknown>);
+          const match = scoreAgainstChecklist(cleanedNested);
+          if (match.score > bestNestedScore) {
+            bestNestedScore = match.score;
+            bestNestedId = match.itemId;
+            bestNestedData = cleanedNested;
+          }
+          inspectNested(val as Record<string, unknown>, depth + 1);
         }
       }
-      if (bestId) {
-        matchedId = bestId;
+    };
+
+    inspectNested(parsed, 1);
+    if (bestNestedData && bestNestedScore > 0) {
+      extractedData = bestNestedData;
+      if (!matchedId || !checklist.some((c) => c.id === matchedId)) {
+        matchedId = bestNestedId;
       }
+    }
+  }
+
+  // If checklist_item_id is missing or didn't match an item ID, infer it from extractKeys overlap
+  if (!matchedId || !checklist.some((c) => c.id === matchedId)) {
+    const inferred = scoreAgainstChecklist(extractedData);
+    if (inferred.itemId) {
+      matchedId = inferred.itemId;
     }
   }
 
