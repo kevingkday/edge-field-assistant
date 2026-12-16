@@ -27,38 +27,53 @@ export function buildStatelessTurnPrompt(
   transcript: string,
   hasImage = true
 ): string {
-  const compactChecklist = (checklist || []).map((item) => ({
-    id: item.id,
-    label: item.label,
-    category: item.category,
-    extractKeys: item.extractKeys || [],
-    ...(item.fieldSpecs && item.fieldSpecs.length > 0 ? { fieldSpecs: item.fieldSpecs } : {}),
-    completed: Boolean(item.completed),
-  }));
-
+  const items = checklist || [];
   const nextUncompleted =
-    compactChecklist.find((c) => !c.completed)?.label || 'All items complete';
+    items.find((c) => !c.completed)?.label || 'All items complete';
   const flagLabel = schema.flagLabel || 'Red Flags';
   const noteText = transcript.trim();
+
+  // Render checklist as compact plain-text lines (not a raw JSON array) so small 2B
+  // models do not echo schema metadata (`fieldSpecs`, `extractKeys`, `category`)
+  // and mobile WebGPU prefill stays fast.
+  const checklistLines = items
+    .map((item) => {
+      const fields =
+        item.fieldSpecs && item.fieldSpecs.length > 0
+          ? item.fieldSpecs
+              .map((spec) =>
+                spec.enumValues && spec.enumValues.length > 0
+                  ? `${spec.key}(${spec.enumValues.join('|')})`
+                  : spec.type === 'integer'
+                    ? `${spec.key}(int)`
+                    : spec.key
+              )
+              .join(', ')
+          : (item.extractKeys || []).join(', ');
+      const status = item.completed ? 'done' : 'todo';
+      return `- ${item.id}: ${item.label}${fields ? ` [fields: ${fields}]` : ''} (${status})`;
+    })
+    .join('\n');
+
   const inputGuidance = hasImage
-    ? 'Analyze the attached photo and operator field note against the checklist.'
-    : 'No photo is attached. Extract structured data directly from the operator field note against the checklist.';
+    ? 'Analyze the attached photo and operator note against the Checklist Steps.'
+    : 'No photo is attached. Extract structured fields directly from the Operator Note against the Checklist Steps.';
 
   return `Role: ${schema.persona} for "${schema.name}".
 ${inputGuidance}
 
-Checklist:
-${JSON.stringify(compactChecklist)}
+Checklist Steps:
+${checklistLines}
 
-Operator Field Note:
+Operator Note:
 "${noteText || 'No spoken note — analyze the attached photo.'}"
 
-Return ONLY one raw JSON object starting with {"detected_item": and nothing else (no markdown, no analysis, no preamble).
-Use checklist_item_id from Checklist (or null if none matches). If that item already has completed=true, set already_completed=true and spoken_feedback to "You already captured <item> — next up is ${nextUncompleted}."
-Populate extracted_data using the matched item's extractKeys/fieldSpecs (integers for integer fields, exact enumValues for enum fields). List any ${flagLabel.toLowerCase()} in red_flags.
+Return ONLY one raw JSON object (no markdown, no explanation).
+Match checklist_item_id to one id from Checklist Steps (or null if none matches). If that step is already (done), set already_completed=true.
+Put extracted key-value pairs in extracted_data using the matched step's fields. Put any ${flagLabel.toLowerCase()} in red_flags.
 
-Required JSON shape:
-{"detected_item":"string","checklist_item_id":"string|null","already_completed":false,"extracted_data":{},"red_flags":[],"spoken_feedback":"string","next_recommended_item":"${nextUncompleted}"}`;
+JSON format:
+{"detected_item":"short title","checklist_item_id":"id_or_null","already_completed":false,"extracted_data":{},"red_flags":[],"spoken_feedback":"one short sentence","next_recommended_item":"${nextUncompleted}"}`;
 }
 
 /**
