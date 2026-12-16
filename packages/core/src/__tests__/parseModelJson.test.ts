@@ -239,4 +239,34 @@ describe('parseModelJson', () => {
       phone: '555-555-5555',
     });
   });
+
+  it('unwraps arbitrary single-key wrapper objects and trims whitespace in extracted keys', () => {
+    const checklist = [
+      {
+        id: 'business_card_ocr',
+        label: 'Business Card OCR & Spoken Lead Notes',
+        category: 'Contact Capture',
+        promptHint: 'Capture contact info',
+        extractKeys: ['name', 'company', 'email', 'phone'],
+        completed: false,
+      },
+    ];
+    const result = parseAndNormalizeStepResponse(
+      '{"-1033203535": {"type": "contact", "name": "John Smith", " company": "Acme Solar", "email": "john@acme.com", "phone": "555-555-5555"}}',
+      checklist,
+      'On-Device WebGPU',
+      'local_webgpu',
+      21588
+    );
+
+    expect(result.parse_fallback).toBeUndefined();
+    expect(result.checklist_item_id).toBe('business_card_ocr');
+    expect(result.extracted_data).toEqual({
+      type: 'contact',
+      name: 'John Smith',
+      company: 'Acme Solar',
+      email: 'john@acme.com',
+      phone: '555-555-5555',
+    });
+  });
 });

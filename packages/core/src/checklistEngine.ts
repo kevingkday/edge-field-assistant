@@ -205,25 +205,51 @@ const RESERVED_STEP_KEYS = new Set([
  * Normalizes a raw parsed model object into a strictly typed StepEvaluationResult.
  */
 export function normalizeStepResult(
-  parsed: Record<string, unknown>,
+  rawParsed: Record<string, unknown>,
   checklist: ChecklistItemState[],
   engineLabel: string,
   backend: InferenceBackend,
   latencyMs: number
 ): StepEvaluationResult {
+  // Unwrap single-key wrapper objects (e.g. `{"-1033203535": {"name": "John", ...}}`
+  // or `{"result": {...}}`) when the outer object has no recognized step keys.
+  let parsed: Record<string, unknown> = rawParsed;
+  const outerKeys = Object.keys(parsed);
+  if (
+    outerKeys.length === 1 &&
+    !RESERVED_STEP_KEYS.has(outerKeys[0].trim()) &&
+    parsed[outerKeys[0]] &&
+    typeof parsed[outerKeys[0]] === 'object' &&
+    !Array.isArray(parsed[outerKeys[0]])
+  ) {
+    parsed = parsed[outerKeys[0]] as Record<string, unknown>;
+  }
+
+  const normalizeKeyMap = (obj: Record<string, unknown>): Record<string, unknown> => {
+    const cleaned: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj)) {
+      const trimmedKey = k.trim();
+      if (trimmedKey && v !== null && v !== undefined && v !== '') {
+        cleaned[trimmedKey] = v;
+      }
+    }
+    return cleaned;
+  };
+
   let extractedData: Record<string, unknown> =
     parsed.extracted_data &&
     typeof parsed.extracted_data === 'object' &&
     !Array.isArray(parsed.extracted_data)
-      ? { ...(parsed.extracted_data as Record<string, unknown>) }
+      ? normalizeKeyMap(parsed.extracted_data as Record<string, unknown>)
       : {};
 
   // If the model returned flat fields (e.g. {"name":"John","company":"Acme"})
   // without wrapping them in extracted_data, hoist those non-reserved keys.
   if (Object.keys(extractedData).length === 0) {
     for (const [k, v] of Object.entries(parsed)) {
-      if (!RESERVED_STEP_KEYS.has(k) && v !== null && v !== undefined && v !== '') {
-        extractedData[k] = v;
+      const trimmedKey = k.trim();
+      if (trimmedKey && !RESERVED_STEP_KEYS.has(trimmedKey) && v !== null && v !== undefined && v !== '') {
+        extractedData[trimmedKey] = v;
       }
     }
   }
