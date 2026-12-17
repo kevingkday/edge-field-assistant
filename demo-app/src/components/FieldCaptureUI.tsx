@@ -572,6 +572,48 @@ export const FieldCaptureUI: React.FC<FieldCaptureUIProps> = ({
             )}
           </div>
 
+          {downloadingModel && downloadProgress && (
+            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 6, paddingTop: 4 }}>
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  fontSize: 12,
+                  color: '#e0f2fe',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                <span>
+                  Downloading to device: <strong>{downloadProgress.percent}%</strong>
+                  {downloadProgress.totalBytes > 0
+                    ? ` (${formatBytes(downloadProgress.receivedBytes)} / ${formatBytes(downloadProgress.totalBytes)})`
+                    : ''}
+                </span>
+                <span style={{ color: '#7dd3fc' }}>
+                  {downloadProgress.bytesPerSec && downloadProgress.bytesPerSec > 0
+                    ? `${(downloadProgress.bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`
+                    : 'Connecting...'}
+                  {typeof downloadProgress.etaSeconds === 'number' && downloadProgress.etaSeconds > 0
+                    ? ` · ~${
+                        downloadProgress.etaSeconds >= 60
+                          ? `${Math.floor(downloadProgress.etaSeconds / 60)}m ${downloadProgress.etaSeconds % 60}s`
+                          : `${downloadProgress.etaSeconds}s`
+                      } left`
+                    : ''}
+                </span>
+              </div>
+              <div className="progress-bar-track">
+                <div
+                  className="progress-bar-fill"
+                  style={{ width: `${Math.max(2, downloadProgress.percent)}%` }}
+                />
+              </div>
+            </div>
+          )}
+
           {downloadStatusNote && (
             <div style={{ width: '100%', fontSize: 12, color: '#7dd3fc', paddingTop: 2 }}>
               {downloadStatusNote}

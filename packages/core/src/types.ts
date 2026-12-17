@@ -81,6 +81,10 @@ export interface ModelDownloadProgress {
   receivedBytes: number;
   totalBytes: number;
   percent: number;
+  /** Smoothed download throughput in bytes/sec (optional). */
+  bytesPerSec?: number;
+  /** Estimated remaining seconds (optional). */
+  etaSeconds?: number;
 }
 
 export interface ModelConfig {

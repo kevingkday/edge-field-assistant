@@ -15,12 +15,18 @@ export const DEFAULT_BUILTIN_MODEL_ID = 'default-gemma4-e2b';
 export const CUSTOM_MODELS_STORAGE_KEY = 'edge_field_assistant_custom_models_v1';
 export const ACTIVE_MODEL_ID_STORAGE_KEY = 'edge_field_assistant_active_model_v1';
 
+const ENV_DEFAULT_MODEL_URL =
+  typeof import.meta !== 'undefined' &&
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_DEFAULT_MODEL_URL?.trim();
+
 export const BUILTIN_MODEL_ENTRY: CustomModelEntry = {
   id: DEFAULT_BUILTIN_MODEL_ID,
   name: 'Gemma 4 E2B WebGPU (Built-in)',
-  url: DEFAULT_MODEL_CONFIG.downloadUrl,
-  size_mb: 1650,
-  description: 'Default on-device LiteRT-LM WebGPU multimodal bundle hosted on Hugging Face.',
+  url: ENV_DEFAULT_MODEL_URL || DEFAULT_MODEL_CONFIG.downloadUrl,
+  size_mb: 2232,
+  description: ENV_DEFAULT_MODEL_URL
+    ? 'Default on-device LiteRT-LM WebGPU multimodal bundle hosted on Cloudflare R2 edge CDN.'
+    : 'Default on-device LiteRT-LM WebGPU multimodal bundle hosted on Hugging Face.',
 };
 
 export function loadActiveModelId(): string {

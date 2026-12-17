@@ -385,7 +385,7 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
     setDownloadingModel(true);
     setDownloadProgress((prev) => prev || { percent: 0, receivedBytes: 0, totalBytes: 0 });
     setDownloadStatusNote(
-      'Downloading in resumable 16 MB chunks — auto-retries stalls and resumes if you switch apps.'
+      'Streaming model directly to OPFS — auto-resumes if you switch apps or lose signal.'
     );
     try {
       await downloadModelToOpfs((prog) => setDownloadProgress(prog), undefined, activeModelConfig);

@@ -166,14 +166,15 @@ export async function detectDeviceCapability(
   };
 }
 
-const CHUNK_SIZE_BYTES = 16 * 1024 * 1024; // 16 MB chunks to survive Hugging Face CDN stalls
-const STALL_TIMEOUT_MS = 20_000;
-const MAX_CHUNK_RETRIES = 5;
+const STALL_TIMEOUT_MS = 25_000;
+const MAX_STREAM_RETRIES = 8;
+const PROGRESS_THROTTLE_MS = 150;
 
 /**
- * Streams the LiteRT-LM model file from Hugging Face (or custom URL) into OPFS
- * in resumable 16 MB HTTP Range chunks with Screen Wake Lock, stall timeout
- * recovery, and real-time progress callbacks.
+ * Streams the LiteRT-LM model file from a CDN/R2 mirror or Hugging Face into OPFS
+ * in a single continuous stream (avoiding O(N^2) OPFS swap-file copies), with
+ * Screen Wake Lock, automatic HTTP Range resume on stalls/drops, and throttled
+ * throughput + ETA progress callbacks.
  */
 export async function downloadModelToOpfs(
   onProgress?: (progress: ModelDownloadProgress) => void,
@@ -206,20 +207,17 @@ export async function downloadModelToOpfs(
     receivedBytes = 0;
   }
 
-  const fetchRangeWithFallback = async (
-    start: number,
-    end: number | null,
-    chunkSignal: AbortSignal
+  const fetchStreamWithFallback = async (
+    startByte: number,
+    attemptSignal: AbortSignal
   ): Promise<Response> => {
     const headers: Record<string, string> = {};
-    if (end !== null) {
-      headers.Range = `bytes=${start}-${end}`;
-    } else if (start > 0) {
-      headers.Range = `bytes=${start}-`;
+    if (startByte > 0) {
+      headers.Range = `bytes=${startByte}-`;
     }
     try {
       return await fetch(merged.downloadUrl, {
-        signal: chunkSignal,
+        signal: attemptSignal,
         headers,
         mode: 'cors',
         credentials: 'omit',
@@ -227,164 +225,162 @@ export async function downloadModelToOpfs(
       });
     } catch (directErr) {
       if (
-        !chunkSignal.aborted &&
+        !attemptSignal.aborted &&
         typeof window !== 'undefined' &&
         /^https:\/\//i.test(merged.downloadUrl) &&
         directErr instanceof TypeError
       ) {
         const proxyUrl = `/api/model-proxy?url=${encodeURIComponent(merged.downloadUrl)}`;
-        return await fetch(proxyUrl, { signal: chunkSignal, headers });
+        return await fetch(proxyUrl, { signal: attemptSignal, headers });
       }
       throw directErr;
     }
   };
 
   let totalBytes = 0;
+  const sessionStartedAt = performance.now();
+  const sessionInitialBytes = receivedBytes;
 
   try {
-    while (true) {
+    let completed = false;
+    let lastErr: unknown = null;
+
+    for (let attempt = 0; attempt < MAX_STREAM_RETRIES; attempt++) {
       if (signal?.aborted) {
         throw new DOMException('Download aborted', 'AbortError');
       }
 
-      const rangeEnd =
-        totalBytes > 0
-          ? Math.min(receivedBytes + CHUNK_SIZE_BYTES - 1, totalBytes - 1)
-          : receivedBytes + CHUNK_SIZE_BYTES - 1;
+      const attemptController = new AbortController();
+      const onOuterAbort = () => attemptController.abort();
+      signal?.addEventListener('abort', onOuterAbort, { once: true });
 
-      if (totalBytes > 0 && receivedBytes >= totalBytes) {
-        break;
-      }
+      let stallTimer: ReturnType<typeof setTimeout> | null = null;
+      const resetStallTimer = () => {
+        if (stallTimer) clearTimeout(stallTimer);
+        stallTimer = setTimeout(() => attemptController.abort(), STALL_TIMEOUT_MS);
+      };
 
-      let chunkSucceeded = false;
-      let lastChunkErr: unknown = null;
+      let writable: FileSystemWritableFileStream | null = null;
+      let wroteInAttempt = false;
+      let attemptBytes = receivedBytes;
 
-      for (let attempt = 0; attempt < MAX_CHUNK_RETRIES; attempt++) {
-        if (signal?.aborted) {
-          throw new DOMException('Download aborted', 'AbortError');
+      try {
+        resetStallTimer();
+        let resp = await fetchStreamWithFallback(receivedBytes, attemptController.signal);
+
+        // If Range is unsatisfiable (e.g. file already complete or upstream changed), restart cleanly.
+        if (resp.status === 416 && receivedBytes > 0) {
+          receivedBytes = 0;
+          attemptBytes = 0;
+          totalBytes = 0;
+          resp = await fetchStreamWithFallback(0, attemptController.signal);
         }
 
-        const chunkController = new AbortController();
-        const onOuterAbort = () => chunkController.abort();
-        signal?.addEventListener('abort', onOuterAbort, { once: true });
+        if ((!resp.ok && resp.status !== 206) || !resp.body) {
+          throw new Error(`Model download failed (HTTP ${resp.status})`);
+        }
 
-        let stallTimer: ReturnType<typeof setTimeout> | null = null;
-        const resetStallTimer = () => {
-          if (stallTimer) clearTimeout(stallTimer);
-          stallTimer = setTimeout(() => chunkController.abort(), STALL_TIMEOUT_MS);
+        const isPartial = resp.status === 206;
+        if (isPartial) {
+          const cr = resp.headers.get('content-range') || '';
+          const match = cr.match(/\/(\d+)$/);
+          if (match) {
+            totalBytes = Number(match[1]);
+          }
+        } else {
+          // Server returned full body from byte 0
+          receivedBytes = 0;
+          attemptBytes = 0;
+          totalBytes = Number(resp.headers.get('content-length') || 0);
+        }
+
+        // Open the OPFS writable stream ONCE for the entire continuous transfer
+        writable = await tempHandle.createWritable({ keepExistingData: attemptBytes > 0 });
+        if (attemptBytes > 0) {
+          await writable.seek(attemptBytes);
+        }
+
+        let lastProgressEmit = 0;
+        const emitProgress = (force = false) => {
+          if (!onProgress) return;
+          const now = performance.now();
+          if (!force && now - lastProgressEmit < PROGRESS_THROTTLE_MS) return;
+          lastProgressEmit = now;
+
+          const elapsedSec = Math.max(0.25, (now - sessionStartedAt) / 1000);
+          const sessionDownloaded = Math.max(0, attemptBytes - sessionInitialBytes);
+          const bytesPerSec = Math.round(sessionDownloaded / elapsedSec);
+          const remaining = totalBytes > attemptBytes ? totalBytes - attemptBytes : 0;
+          const etaSeconds =
+            bytesPerSec > 0 && remaining > 0 ? Math.ceil(remaining / bytesPerSec) : undefined;
+
+          onProgress({
+            receivedBytes: attemptBytes,
+            totalBytes,
+            percent:
+              totalBytes > 0
+                ? Math.min(99, Math.round((attemptBytes / totalBytes) * 100))
+                : 0,
+            bytesPerSec,
+            etaSeconds,
+          });
         };
 
-        let writable: FileSystemWritableFileStream | null = null;
-        let wroteInAttempt = false;
-        let attemptBytes = receivedBytes;
+        emitProgress(true);
 
-        try {
+        const reader = resp.body.getReader();
+        while (true) {
           resetStallTimer();
-          let resp = await fetchRangeWithFallback(receivedBytes, rangeEnd, chunkController.signal);
-
-          // If Range is unsatisfiable (e.g. file already complete or changed), restart cleanly.
-          if (resp.status === 416 && receivedBytes > 0) {
-            receivedBytes = 0;
-            attemptBytes = 0;
-            totalBytes = 0;
-            resp = await fetchRangeWithFallback(0, CHUNK_SIZE_BYTES - 1, chunkController.signal);
-          }
-
-          if ((!resp.ok && resp.status !== 206) || !resp.body) {
-            throw new Error(`Model download failed (HTTP ${resp.status})`);
-          }
-
-          const isPartial = resp.status === 206;
-          if (isPartial) {
-            const cr = resp.headers.get('content-range') || '';
-            const match = cr.match(/\/(\d+)$/);
-            if (match) {
-              totalBytes = Number(match[1]);
-            }
-          } else {
-            // Server ignored Range and returned the full file from byte 0
-            receivedBytes = 0;
-            attemptBytes = 0;
-            totalBytes = Number(resp.headers.get('content-length') || 0);
-          }
-
-          writable = await tempHandle.createWritable({ keepExistingData: attemptBytes > 0 });
-          if (attemptBytes > 0) {
-            await writable.seek(attemptBytes);
-          }
-
-          if (attemptBytes > 0 && totalBytes > 0) {
-            onProgress?.({
-              receivedBytes: attemptBytes,
-              totalBytes,
-              percent: Math.min(99, Math.round((attemptBytes / totalBytes) * 100)),
-            });
-          }
-
-          const reader = resp.body.getReader();
-          while (true) {
-            resetStallTimer();
-            const { done, value } = await reader.read();
-            if (done) break;
-            await writable.write(value);
-            wroteInAttempt = true;
-            attemptBytes += value.byteLength;
-            onProgress?.({
-              receivedBytes: attemptBytes,
-              totalBytes,
-              percent:
-                totalBytes > 0
-                  ? Math.min(99, Math.round((attemptBytes / totalBytes) * 100))
-                  : 0,
-            });
-          }
-
-          if (stallTimer) clearTimeout(stallTimer);
-          await writable.close();
-          writable = null;
-
-          receivedBytes = attemptBytes;
-          chunkSucceeded = true;
-
-          // If server sent 200 (full body) instead of 206, we are done!
-          if (!isPartial) {
-            totalBytes = receivedBytes;
-          }
-          break;
-        } catch (err) {
-          if (stallTimer) clearTimeout(stallTimer);
-          if (writable) {
-            try {
-              if (wroteInAttempt) {
-                await writable.close();
-                receivedBytes = attemptBytes;
-              } else {
-                await writable.abort();
-              }
-            } catch {
-              // ignore cleanup failure
-            }
-          }
-          lastChunkErr = err;
-          if (signal?.aborted) {
-            throw err;
-          }
-          // Brief backoff before retrying stalled/dropped chunk
-          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
-        } finally {
-          signal?.removeEventListener('abort', onOuterAbort);
+          const { done, value } = await reader.read();
+          if (done) break;
+          await writable.write(value);
+          wroteInAttempt = true;
+          attemptBytes += value.byteLength;
+          emitProgress(false);
         }
-      }
 
-      if (!chunkSucceeded) {
-        throw lastChunkErr instanceof Error
-          ? lastChunkErr
-          : new Error('Chunk download stalled repeatedly.');
-      }
+        if (stallTimer) clearTimeout(stallTimer);
+        await writable.close();
+        writable = null;
 
-      if (totalBytes === 0 || receivedBytes >= totalBytes) {
-        break;
+        receivedBytes = attemptBytes;
+        if (totalBytes === 0) {
+          totalBytes = receivedBytes;
+        }
+
+        if (receivedBytes >= totalBytes) {
+          completed = true;
+          break;
+        }
+      } catch (err) {
+        if (stallTimer) clearTimeout(stallTimer);
+        if (writable) {
+          try {
+            if (wroteInAttempt) {
+              await writable.close();
+              receivedBytes = attemptBytes;
+            } else {
+              await writable.abort();
+            }
+          } catch {
+            // ignore cleanup failure
+          }
+        }
+        lastErr = err;
+        if (signal?.aborted) {
+          throw err;
+        }
+        // Brief backoff before resuming via HTTP Range from saved receivedBytes
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+      } finally {
+        signal?.removeEventListener('abort', onOuterAbort);
       }
+    }
+
+    if (!completed) {
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error('Model download stalled repeatedly. Tap Download to resume.');
     }
 
     // Finalize atomically: prefer FileSystemFileHandle.move() if supported (instant, 0 extra disk space)
@@ -401,7 +397,7 @@ export async function downloadModelToOpfs(
       await root.removeEntry(tempName).catch(() => {});
     }
 
-    onProgress?.({ receivedBytes, totalBytes: receivedBytes, percent: 100 });
+    onProgress?.({ receivedBytes, totalBytes: receivedBytes, percent: 100, etaSeconds: 0 });
     return true;
   } catch (err) {
     if (err instanceof TypeError && /fetch/i.test(err.message)) {
