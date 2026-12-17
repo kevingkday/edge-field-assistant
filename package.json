@@ -12,6 +12,8 @@
     "check": "npm run check --workspace=@edge-field-assistant/core && npm run check --workspace=demo-app",
     "test": "npm run test --workspace=@edge-field-assistant/core",
     "dev": "npm run dev --workspace=demo-app",
-    "sync-wasm": "node scripts/sync-wasm.mjs"
+    "sync-wasm": "node scripts/sync-wasm.mjs",
+    "eval:fetch-receipts": "node scripts/fetch-receipts-dataset.mjs",
+    "eval:generate-synthetic": "node scripts/generate-synthetic-eval.mjs"
   }
 }

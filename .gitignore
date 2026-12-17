@@ -6,3 +6,4 @@ dist/
 Thumbs.db
 coverage/
 .wrangler/
+eval-dataset/
