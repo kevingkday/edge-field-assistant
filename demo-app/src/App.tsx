@@ -743,8 +743,8 @@ export default function App({ onNavigateHome, onNavigate }: AppProps = {}) {
             onSelectSchema={handleSchemaSelect}
             onSaveSchema={handleSaveCustomSchema}
             onDeleteSchema={handleDeleteCustomSchema}
-            onEvaluateWebGpu={(blob, txt, ovSchema, ovChecklist) =>
-              handleEvaluateStep(blob, txt, ovSchema, ovChecklist)
+            onEvaluateWebGpu={(blob, txt, ovSchema, ovChecklist, signal) =>
+              handleEvaluateStep(blob, txt, ovSchema, ovChecklist, signal ? { signal } : undefined)
             }
             customModels={customModels}
             activeModelId={activeModelId}

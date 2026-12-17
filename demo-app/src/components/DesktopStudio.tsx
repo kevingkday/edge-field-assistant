@@ -9,6 +9,7 @@ import {
   Database,
   Download,
   FileJson,
+  FlaskConical,
   HardDrive,
   Image as ImageIcon,
   Layers,
@@ -39,6 +40,7 @@ import {
   DEFAULT_BUILTIN_MODEL_ID,
   evaluateWithOllama,
 } from '../utils/modelSync';
+import { BatchEvalRunner } from './BatchEvalRunner';
 
 interface DesktopStudioProps {
   schemas: FieldAppSchema[];
@@ -51,7 +53,8 @@ interface DesktopStudioProps {
     frameBlob: Blob | null,
     transcript: string,
     overrideSchema?: FieldAppSchema,
-    overrideChecklist?: ChecklistItemState[]
+    overrideChecklist?: ChecklistItemState[],
+    signal?: AbortSignal
   ) => Promise<StepEvaluationResult>;
   customModels: CustomModelEntry[];
   activeModelId: string;
@@ -94,7 +97,7 @@ export const DesktopStudio: React.FC<DesktopStudioProps> = ({
   onDownloadModel,
   onClearOpfsModel,
 }) => {
-  const [studioTab, setStudioTab] = useState<'schema' | 'models'>('schema');
+  const [studioTab, setStudioTab] = useState<'schema' | 'models' | 'batch'>('schema');
   const [draft, setDraft] = useState<FieldAppSchema>(() => structuredClone(activeSchema));
   const [rawMode, setRawMode] = useState(false);
   const [rawJson, setRawJson] = useState('');
@@ -400,6 +403,13 @@ export const DesktopStudio: React.FC<DesktopStudioProps> = ({
           >
             <Database size={15} /> Models ({allAvailableModels.length})
           </button>
+          <button
+            type="button"
+            className={studioTab === 'batch' ? 'btn btn-primary' : 'btn'}
+            onClick={() => setStudioTab('batch')}
+          >
+            <FlaskConical size={15} /> Batch Eval
+          </button>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--text-muted)' }}>
@@ -414,7 +424,14 @@ export const DesktopStudio: React.FC<DesktopStudioProps> = ({
         </div>
       </div>
 
-      {studioTab === 'models' ? (
+      {studioTab === 'batch' ? (
+        <BatchEvalRunner
+          schemas={schemas}
+          activeSchema={activeSchema}
+          capability={capability}
+          onEvaluateWebGpu={onEvaluateWebGpu}
+        />
+      ) : studioTab === 'models' ? (
         <div className="studio-grid">
           {/* Left: Registered Models & OPFS Controls */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
