@@ -40,6 +40,7 @@ interface WorkerRequest {
 let wasmLoaded = false;
 let enginePromise: Promise<Engine> | null = null;
 let engineInstance: Engine | null = null;
+let activeEngineProfile = 'WebGPU';
 
 async function ensureWasmLoaded(wasmBaseUrl = '/wasm/'): Promise<void> {
   if (wasmLoaded) return;
@@ -164,6 +165,7 @@ async function getOrCreateEngine(
             throw visionBudgetErr;
           }
         }
+        activeEngineProfile = `${candidate.activationDataType === ActivationDataType.FLOAT32 ? 'FP32' : 'FP16'}/${candidate.visionBackend === Backend.CPU ? 'CPU-Vis' : 'GPU-Vis'}`;
         break;
       } catch (err) {
         lastErr = err;
@@ -298,7 +300,7 @@ workerScope.onmessage = async (event: MessageEvent<WorkerRequest>) => {
       const result = parseAndNormalizeStepResponse(
         responseText,
         payload.checklist,
-        'On-Device WebGPU (Gemma 4 E2B OPFS)',
+        `On-Device WebGPU (Gemma 4 E2B · ${activeEngineProfile})`,
         'local_webgpu',
         latencyMs
       );

@@ -312,4 +312,34 @@ describe('parseModelJson', () => {
       phone: '555-555-5555',
     });
   });
+
+  it('salvages valid key-value pairs from malformed tuple-like JSON objects', () => {
+    const checklist = [
+      {
+        id: 'electrical_panel',
+        label: 'Main Electrical Panel & Amperage',
+        category: 'Protection / Systems',
+        promptHint: 'Capture main breaker amperage and manufacturer.',
+        extractKeys: ['electrical_service'],
+        completed: false,
+      },
+    ];
+    const malformed =
+      '{"-1": "Electrical Panel", "1": "30113525012522", "false", {" electrical_service": "Multi-line, 10-100A", "  "  "  "  ", "  ", "  "}, [], "no significant details", "1", "1"}';
+
+    const result = parseAndNormalizeStepResponse(
+      malformed,
+      checklist,
+      'On-Device WebGPU',
+      'local_webgpu',
+      34804
+    );
+
+    expect(result.parse_fallback).toBeUndefined();
+    expect(result.checklist_item_id).toBe('electrical_panel');
+    expect(result.detected_item).toBe('Main Electrical Panel & Amperage');
+    expect(result.extracted_data).toEqual({
+      electrical_service: 'Multi-line, 10-100A',
+    });
+  });
 });

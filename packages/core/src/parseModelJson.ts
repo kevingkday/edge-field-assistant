@@ -372,6 +372,34 @@ function closeTruncatedJson(repaired: string): string {
 }
 
 /**
+ * Last-resort generic salvage for severely malformed JSON objects where the model
+ * dropped colons or emitted stray bare strings (e.g. `{"-1": "Panel", "false", {"electrical_service": "200A", " "}}`).
+ * Scans for well-formed `"key": value` pairs with alphabetic keys.
+ */
+function salvageKeyValuePairs(repaired: string): Record<string, unknown> | null {
+  const result: Record<string, unknown> = {};
+  const pairRegex =
+    /"((?:\\.|[^"\\])+)"\s*:\s*("(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|\[[^[\]]*\])/g;
+
+  let match: RegExpExecArray | null;
+  while ((match = pairRegex.exec(repaired)) !== null) {
+    const rawKey = match[1].trim();
+    // Skip empty, whitespace-only, or purely numeric/punctuation keys (e.g. "-1", "1")
+    if (!rawKey || !/[A-Za-z]/.test(rawKey)) continue;
+    try {
+      const val = JSON.parse(match[2]);
+      if (val !== null && val !== undefined && val !== '') {
+        result[rawKey] = val;
+      }
+    } catch {
+      // ignore unparseable value fragment
+    }
+  }
+
+  return Object.keys(result).length > 0 ? result : null;
+}
+
+/**
  * Extracts and repairs a JSON object from raw model text output.
  * Never throws; returns `{ ok: false, rawText, error }` when the text cannot be parsed.
  */
@@ -445,6 +473,17 @@ export function parseModelJson(rawInput: unknown): ParseModelJsonResult {
     }
   } catch (err) {
     lastError = err instanceof Error ? err.message : lastError;
+  }
+
+  // 4. Generic key-value pair salvage for tuple-like malformed objects
+  const kvSalvaged = salvageKeyValuePairs(repaired);
+  if (kvSalvaged) {
+    return {
+      ok: true,
+      data: kvSalvaged,
+      repaired: true,
+      rawText,
+    };
   }
 
   return {
