@@ -34,10 +34,41 @@ interface SendEmailBinding {
   }): Promise<unknown>;
 }
 
+interface R2UploadedPart {
+  partNumber: number;
+  etag: string;
+}
+
+interface R2MultipartUpload {
+  readonly key: string;
+  readonly uploadId: string;
+  uploadPart(
+    partNumber: number,
+    value: ReadableStream | ArrayBuffer | ArrayBufferView | string | Blob
+  ): Promise<R2UploadedPart>;
+  abort(): Promise<void>;
+  complete(uploadedParts: R2UploadedPart[]): Promise<{ key: string; size: number; etag: string }>;
+}
+
+interface R2Bucket {
+  head(key: string): Promise<{ key: string; size: number; etag: string } | null>;
+  createMultipartUpload(
+    key: string,
+    options?: {
+      httpMetadata?: {
+        contentType?: string;
+        cacheControl?: string;
+      };
+    }
+  ): Promise<R2MultipartUpload>;
+  resumeMultipartUpload(key: string, uploadId: string): R2MultipartUpload;
+}
+
 export interface Env {
   ASSETS?: Fetcher;
   SCHEMAS_DB?: D1Database;
   SCHEMAS_KV?: KVNamespace;
+  MODELS_BUCKET?: R2Bucket;
   SCHEMA_ADMIN_TOKEN?: string;
   SENDGRID_API_KEY?: string;
   NOTIFY_EMAIL?: string;
@@ -992,6 +1023,132 @@ async function handleLeadRequest(
   return jsonResponse({ error: 'Method not allowed' }, 405);
 }
 
+async function handleMirrorModelRequest(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'POST') {
+    return jsonResponse({ error: 'Method not allowed' }, 405);
+  }
+  if (!isAuthorized(request, env)) {
+    return jsonResponse({ error: 'Unauthorized: set valid Bearer admin token.' }, 401);
+  }
+  if (!env.MODELS_BUCKET) {
+    return jsonResponse({ error: 'MODELS_BUCKET R2 binding is not configured.' }, 500);
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = (await request.json()) as Record<string, unknown>;
+  } catch {
+    return jsonResponse({ error: 'Invalid JSON body.' }, 400);
+  }
+
+  const action = typeof body.action === 'string' ? body.action : '';
+  const key = typeof body.key === 'string' ? body.key.trim() : '';
+  if (!key || !/^[a-zA-Z0-9._-]+$/.test(key)) {
+    return jsonResponse({ error: 'Invalid R2 object key.' }, 400);
+  }
+
+  if (action === 'head') {
+    const existing = await env.MODELS_BUCKET.head(key);
+    return jsonResponse({ exists: Boolean(existing), object: existing });
+  }
+
+  if (action === 'start') {
+    const sourceUrl = typeof body.sourceUrl === 'string' ? body.sourceUrl.trim() : '';
+    if (!/^https:\/\//i.test(sourceUrl)) {
+      return jsonResponse({ error: 'Valid https:// sourceUrl is required.' }, 400);
+    }
+
+    const probe = await fetch(sourceUrl, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-0' },
+      redirect: 'follow',
+    });
+    if (!probe.ok && probe.status !== 206) {
+      return jsonResponse({ error: `Source probe failed (HTTP ${probe.status}).` }, 502);
+    }
+    await probe.body?.cancel().catch(() => {});
+
+    let totalBytes = 0;
+    const cr = probe.headers.get('content-range') || '';
+    const match = cr.match(/\/(\d+)$/);
+    if (match) {
+      totalBytes = Number(match[1]);
+    } else {
+      totalBytes = Number(probe.headers.get('content-length') || 0);
+    }
+    if (!totalBytes || totalBytes <= 0) {
+      return jsonResponse({ error: 'Could not determine source file size.' }, 502);
+    }
+
+    const upload = await env.MODELS_BUCKET.createMultipartUpload(key, {
+      httpMetadata: {
+        contentType: 'application/octet-stream',
+        cacheControl: 'public, max-age=31536000, immutable',
+      },
+    });
+
+    return jsonResponse({
+      ok: true,
+      key: upload.key,
+      uploadId: upload.uploadId,
+      totalBytes,
+    });
+  }
+
+  if (action === 'part') {
+    const uploadId = typeof body.uploadId === 'string' ? body.uploadId : '';
+    const sourceUrl = typeof body.sourceUrl === 'string' ? body.sourceUrl.trim() : '';
+    const partNumber = Number(body.partNumber);
+    const start = Number(body.start);
+    const end = Number(body.end);
+
+    if (
+      !uploadId ||
+      !/^https:\/\//i.test(sourceUrl) ||
+      !Number.isInteger(partNumber) ||
+      partNumber < 1 ||
+      !Number.isFinite(start) ||
+      !Number.isFinite(end) ||
+      end < start
+    ) {
+      return jsonResponse({ error: 'Invalid part parameters.' }, 400);
+    }
+
+    const resp = await fetch(sourceUrl, {
+      method: 'GET',
+      headers: { Range: `bytes=${start}-${end}` },
+      redirect: 'follow',
+    });
+    if ((!resp.ok && resp.status !== 206) || !resp.body) {
+      return jsonResponse({ error: `Upstream Range fetch failed (HTTP ${resp.status}).` }, 502);
+    }
+
+    const upload = env.MODELS_BUCKET.resumeMultipartUpload(key, uploadId);
+    const uploadedPart = await upload.uploadPart(partNumber, resp.body);
+    return jsonResponse({ ok: true, partNumber: uploadedPart.partNumber, etag: uploadedPart.etag });
+  }
+
+  if (action === 'complete') {
+    const uploadId = typeof body.uploadId === 'string' ? body.uploadId : '';
+    const parts = Array.isArray(body.parts) ? (body.parts as R2UploadedPart[]) : [];
+    if (!uploadId || parts.length === 0) {
+      return jsonResponse({ error: 'uploadId and parts array are required.' }, 400);
+    }
+
+    const upload = env.MODELS_BUCKET.resumeMultipartUpload(key, uploadId);
+    const finished = await upload.complete(parts);
+    return jsonResponse({
+      ok: true,
+      key: finished.key,
+      size: finished.size,
+      etag: finished.etag,
+      publicUrl: `https://models.twinrover.com/${finished.key}`,
+    });
+  }
+
+  return jsonResponse({ error: 'Unsupported action. Use head, start, part, or complete.' }, 400);
+}
+
 export default {
   async fetch(request: Request, env: Env, ctx?: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
@@ -1006,6 +1163,10 @@ export default {
 
     if (url.pathname === '/api/model-proxy') {
       return handleModelProxyRequest(request);
+    }
+
+    if (url.pathname === '/api/admin/mirror-model') {
+      return handleMirrorModelRequest(request, env);
     }
 
     if (url.pathname === '/api/feedback') {

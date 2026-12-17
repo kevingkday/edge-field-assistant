@@ -16,5 +16,11 @@
 			"migrations_dir": "./demo-app/migrations",
 			"remote": true
 		}
+	],
+	"r2_buckets": [
+		{
+			"binding": "MODELS_BUCKET",
+			"bucket_name": "twinrover-models"
+		}
 	]
 }
