@@ -6,8 +6,7 @@ import type {
 
 export const DEFAULT_MODEL_CONFIG: ModelConfig = {
   filename: 'gemma-4-E2B-it-gpu.litertlm',
-  downloadUrl:
-    'https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it-gpu.litertlm',
+  downloadUrl: 'https://models.twinrover.com/gemma-4-E2B-it-gpu.litertlm',
   minValidBytes: 50 * 1024 * 1024,
   minMemoryGb: 4,
 };

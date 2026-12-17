@@ -24,9 +24,7 @@ export const BUILTIN_MODEL_ENTRY: CustomModelEntry = {
   name: 'Gemma 4 E2B WebGPU (Built-in)',
   url: ENV_DEFAULT_MODEL_URL || DEFAULT_MODEL_CONFIG.downloadUrl,
   size_mb: 2232,
-  description: ENV_DEFAULT_MODEL_URL
-    ? 'Default on-device LiteRT-LM WebGPU multimodal bundle hosted on Cloudflare R2 edge CDN.'
-    : 'Default on-device LiteRT-LM WebGPU multimodal bundle hosted on Hugging Face.',
+  description: 'Default on-device LiteRT-LM WebGPU multimodal bundle served via Cloudflare R2 edge CDN.',
 };
 
 export function loadActiveModelId(): string {
